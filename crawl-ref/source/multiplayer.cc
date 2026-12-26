@@ -718,7 +718,364 @@ static string _guest_save_prefix(const string& username)
     return "mp_g_" + lowercase_string(username) + "_";
 }
 
-} // namespace
+static void _sync_shared_state_to_new_player()
+{
+    unwind_bool guard(g_in_share_sync, true);
+    if (g_shared_gold > 0)
+        you.gold = g_shared_gold;
+    for (int r = 0; r < NUM_RUNE_TYPES; ++r)
+        if (g_shared_runes[r])
+            you.runes.set(r);
+    if (!you.has_mutation(MUT_INNATE_CASTER))
+    {
+        for (int s = 0; s < NUM_SPELLS; ++s)
+            if (g_shared_spells[s])
+                you.spell_library.set(s, true);
+    }
+    if (g_shared_orb)
+        you.chapter = CHAPTER_ESCAPING;
+    for (const level_id& lid : g_shared_visited_levels)
+        you.set_level_visited(lid);
+}
+
+static void _guest_thread_main(int pid)
+{
+    tl_my_pid = pid;
+
+    std::unique_lock<std::mutex> lock(g_mp_mutex);
+    _mp_switch_to(pid);
+
+    MPPlayer& me = *g_players[pid];
+
+    // Bind and wait for WebTiles server to attach to guest's Unix socket.
+    tiles.m_sock_name = me.socket_path;
+    tiles.m_await_connection = true;
+
+    // Wait for attach without holding the giant lock inside _await_connection
+    // (tileweb.cc calls mp_release_lock_for_io / mp_reacquire_lock_after_io!)
+    if (!tiles.initialise())
+    {
+        me.connected = false;
+        return;
+    }
+
+    crawl_state.io_inited = true;
+    crawl_state.type = GAME_TYPE_NORMAL;
+    crawl_state.show_more_prompt = true;
+    clua.init_libraries();
+    crawl_view.init_geometry();
+
+    // Let guest choose their character species/background/weapon normally,
+    // OR automatically restore their saved co-op character from the host's save!
+    newgame_def choice = Options.game;
+    choice.type = GAME_TYPE_NORMAL;
+    choice.name = me.username;
+    newgame_def defaults;
+    defaults.type = GAME_TYPE_NORMAL;
+    defaults.name = me.username;
+    newgame_def ng;
+
+    bool ok_game = false;
+    bool restored_guest = false;
+    const string guest_prefix = _guest_save_prefix(me.username);
+    try
+    {
+        // Wait until dungeon & shared save exist (host entered dungeon, OR
+        // host already died/re-rolled while guests are playing!)
+        while (!g_shared_save && !g_mp_shutting_down && me.connected)
+        {
+            g_mp_cv.wait(lock);
+            _mp_switch_to(pid);
+        }
+        if (g_mp_shutting_down || !me.connected)
+        {
+            tiles.shutdown();
+            return;
+        }
+
+        if (g_shared_save && g_shared_save->has_chunk(guest_prefix + "you"))
+        {
+            clear_message_store();
+            restored_guest = mp_load_guest_from_package(g_shared_save, guest_prefix);
+            ok_game = restored_guest;
+        }
+
+        if (!restored_guest)
+        {
+            // choose_game returns true only if loading an existing save; false means
+            // ng is populated with the player's new character choices.
+            choose_game(ng, choice, defaults);
+            ng.type = GAME_TYPE_NORMAL;
+            ng.name = me.username;
+            ok_game = true;
+        }
+    }
+    catch (const game_ended_condition&)
+    {
+        ok_game = false;
+    }
+    catch (...)
+    {
+        ok_game = false;
+    }
+
+    if (!ok_game || g_mp_shutting_down || !me.connected)
+    {
+        me.connected = false;
+        tiles.send_exit_reason("cancel");
+        tiles.shutdown();
+        return;
+    }
+
+    coord_def saved_pos(-1, -1);
+    level_id spawn_lvl(BRANCH_DUNGEON, 1);
+
+    if (restored_guest)
+    {
+        you.your_name = me.username;
+        you.save = g_shared_save;
+        you.game_seed = g_players[0]->p_you->game_seed;
+        saved_pos = you.pos();
+        level_id saved_lvl(you.where_are_you, you.depth);
+        if (saved_lvl.is_valid()
+            && (g_levels.count(saved_lvl)
+                || (g_shared_save && g_shared_save->has_chunk(saved_lvl.describe()))))
+        {
+            spawn_lvl = saved_lvl;
+        }
+        else
+        {
+            you.where_are_you = BRANCH_DUNGEON;
+            you.depth = 1;
+            saved_pos.reset();
+        }
+    }
+    else
+    {
+        // Set up guest character stats, skills, items, spells (without regenerating dungeon!)
+        clear_message_store();
+        setup_game(ng, false);
+        you.your_name = me.username;
+        you.save = g_shared_save;
+        you.where_are_you = BRANCH_DUNGEON;
+        you.depth = 1;
+        you.game_seed = g_players[0]->p_you->game_seed;
+    }
+
+    init_player_doll();
+    me.player_doll_base = player_doll;
+    me.equipped_doll = player_doll;
+    fill_doll_equipment(me.equipped_doll);
+    me.has_equipped_doll = true;
+    shopping_list.refresh();
+    _sync_shared_state_to_new_player();
+
+    // Spawn or restore guest onto spawn_lvl
+    me.current_level = spawn_lvl;
+    me.in_dungeon = true;
+    crawl_state.game_started = true;
+    crawl_state.need_save = true;
+
+    bool already_loaded = mp_before_load_level(
+        level_id(), spawn_lvl, restored_guest ? LOAD_RESTART_GAME : LOAD_START_GAME);
+    if (!already_loaded)
+    {
+        // Level was saved to disk (e.g. host is on a different floor); restore from shared save!
+        load_level(DNGN_STONE_STAIRS_UP_I,
+                   restored_guest ? LOAD_RESTART_GAME : LOAD_START_GAME,
+                   level_id());
+    }
+    else
+    {
+        you.on_current_level = true;
+        you.set_level_visited(spawn_lvl);
+        if (!restored_guest)
+        {
+            PlaceInfo delta;
+            delta.num_visits = 1;
+            delta.levels_seen = 1;
+            you.global_info += delta;
+            you.get_place_info() += delta;
+        }
+        // Sync avatars of all OTHER players on this level into env
+        MPActiveLevel& slvl = *g_levels[spawn_lvl];
+        for (int opid : slvl.players_present)
+            if (opid != pid)
+                _place_or_sync_avatar(*slvl.lvl_env, *g_players[opid]);
+    }
+
+    // Choose spawn tile: restored position if valid, else D:1 exit stairs (or nearest open cell)
+    coord_def start_pos(GXM / 2, GYM / 2);
+    if (restored_guest && in_bounds(saved_pos))
+    {
+        start_pos = saved_pos;
+    }
+    else if (in_bounds(you.pos()) && !already_loaded)
+    {
+        start_pos = you.pos();
+    }
+    else
+    {
+        for (rectangle_iterator ri(1); ri; ++ri)
+        {
+            if (env.grid(*ri) == DNGN_EXIT_DUNGEON)
+            {
+                start_pos = *ri;
+                break;
+            }
+        }
+    }
+    // Avoid overlapping host or any other player/monster
+    const coord_def host_pos = (g_players[0]->in_dungeon && g_players[0]->current_level == spawn_lvl)
+                               ? g_players[0]->p_you->pos()
+                               : coord_def(-1, -1);
+    auto cell_free = [&](const coord_def& c) -> bool {
+        if (!in_bounds(c) || c == host_pos)
+            return false;
+        if (env.mgrid(c) != NON_MONSTER)
+            return false;
+        const dungeon_feature_type f = env.grid(c);
+        return !feat_is_solid(f) && !feat_is_lava(f) && f != DNGN_DEEP_WATER;
+    };
+    if (!cell_free(start_pos))
+    {
+        bool found = false;
+        for (int rad = 1; rad <= 10 && !found; ++rad)
+            for (int dy = -rad; dy <= rad && !found; ++dy)
+                for (int dx = -rad; dx <= rad && !found; ++dx)
+                {
+                    coord_def c = start_pos + coord_def(dx, dy);
+                    if (cell_free(c))
+                    {
+                        start_pos = c;
+                        found = true;
+                    }
+                }
+    }
+
+    you.position = start_pos;
+    you.on_current_level = true;
+    crawl_state.game_started = true;
+    crawl_state.need_save = true;
+
+    // Immediately checkpoint guest so they survive disconnects/crashes from turn 0
+    mp_save_this_guest(true);
+
+    MPActiveLevel& spawn_active_lvl = *g_levels[spawn_lvl];
+    los_changed();
+    crawl_view.set_player_at(you.pos(), true);
+
+    if (restored_guest)
+    {
+        mprf(MSGCH_PLAIN, "<yellow>Welcome back to multiplayer DCSS, %s the %s %s!</yellow>",
+             you.your_name.c_str(),
+             species::name(you.species).c_str(),
+             get_job_name(you.char_class));
+    }
+    else
+    {
+        mprf(MSGCH_PLAIN, "<yellow>Welcome to multiplayer DCSS, %s the %s %s!</yellow>",
+             you.your_name.c_str(),
+             species::name(you.species).c_str(),
+             get_job_name(you.char_class));
+    }
+    flush_prev_message();
+    tiles.set_ui_state(UI_NORMAL);
+    viewwindow();
+    update_screen();
+    tiles.redraw();
+    tiles.flush_messages();
+
+    if (restored_guest)
+    {
+        mp_broadcast_message(make_stringf("<lightcyan>%s (%s %s) has rejoined on %s!</lightcyan>",
+                                          you.your_name.c_str(),
+                                          species::get_abbrev(you.species),
+                                          get_job_abbrev(you.char_class),
+                                          spawn_lvl.describe().c_str()),
+                             pid);
+    }
+    else
+    {
+        mp_broadcast_message(make_stringf("<lightcyan>%s (%s %s) has joined the dungeon on %s!</lightcyan>",
+                                          you.your_name.c_str(),
+                                          species::get_abbrev(you.species),
+                                          get_job_abbrev(you.char_class),
+                                          spawn_lvl.describe().c_str()),
+                             pid);
+    }
+
+    // Wake players on spawn_lvl so they immediately see the newly arrived teammate!
+    _wake_players(spawn_active_lvl.players_present, true);
+
+    try
+    {
+        mp_run_guest_game_loop();
+    }
+    catch (const game_ended_condition& ge)
+    {
+        if (ge.exit_reason == game_exit::win || ge.exit_reason == game_exit::leave)
+            me.escaped = true;
+        else if (ge.exit_reason == game_exit::death || ge.exit_reason == game_exit::quit)
+            me.alive = false;
+        me.connected = false;
+    }
+    catch (...)
+    {
+        me.connected = false;
+    }
+
+    // Cleanly exit immediately if host is shutting down (host already saved us!)
+    _mp_switch_to(pid);
+    if (g_mp_shutting_down)
+    {
+        me.in_dungeon = false;
+        tiles.shutdown();
+        return;
+    }
+
+    // Save living guest character before detaching from level!
+    if (me.alive && !me.escaped && g_shared_save)
+        mp_save_this_guest(false);
+
+    auto lit = g_levels.find(me.current_level);
+    if (lit != g_levels.end())
+    {
+        MPActiveLevel& lvl = *lit->second;
+        const bool was_last_on_level = (lvl.players_present.size() == 1
+                                        && lvl.players_present.count(pid) == 1);
+        if (was_last_on_level && g_shared_save)
+        {
+            // Persist this floor before evicting it from memory (delete_files()
+            // clears you.save and crawl_state.need_save on death/escape).
+            unwind_var<package*> save_guard(you.save, g_shared_save);
+            unwind_bool need_save_guard(crawl_state.need_save, true);
+            save_level(me.current_level);
+        }
+        if (lvl.view_owner_pid == pid)
+        {
+            _get_level_view(me, me.current_level)
+                .swap_out(*lvl.lvl_env);
+            lvl.view_owner_pid = -1;
+        }
+        lvl.players_present.erase(pid);
+        _clear_player_monster_credits(lvl, pid);
+        _remove_avatar_from_env(*lvl.lvl_env, pid);
+        if (lvl.players_present.empty())
+            g_levels.erase(lit);
+        else
+            _wake_players(lvl.players_present, true, pid);
+    }
+    if (g_shared_save && !g_mp_shutting_down)
+        g_shared_save->commit();
+    me.in_dungeon = false;
+    tiles.flush_messages();
+    tiles.shutdown();
+    _signal_wakeup(*g_players[0]);
+    g_mp_cv.notify_all();
+}
+
+} // anonymous namespace
 
 // =========================================================================
 // Public API
@@ -948,6 +1305,235 @@ void mp_check_pending_death()
         string src = me.pending_death_source;
         you.hp = 0;
         player_die(cause, MID_NOBODY, 0, nullptr, src.empty() ? nullptr : src.c_str());
+    }
+}
+
+void mp_handle_join_request(const string& username, const string& guest_sock_path)
+{
+    if (!g_mp_initialized || username.empty() || guest_sock_path.empty())
+        return;
+
+    // Check if this username already has a disconnected living character (reconnect!)
+    for (auto& p : g_players)
+    {
+        if (!p->is_host && p->username == username && p->alive && !p->escaped && !p->connected)
+        {
+            p->socket_path = guest_sock_path;
+            p->connected = true;
+            // Re-initialize socket on reconnect via a helper thread if old worker ended
+            // For now, if old thread exited, spawn a reconnect loop.
+            if (p->worker.joinable())
+                p->worker.detach();
+
+            int rpid = p->id;
+            p->worker = std::thread([rpid, guest_sock_path]() {
+                tl_my_pid = rpid;
+                std::unique_lock<std::mutex> lock(g_mp_mutex);
+                MPPlayer& rp = *g_players[rpid];
+                // Wait for previous worker thread (if still shutting down) to finish detaching
+                while (rp.in_dungeon && !g_mp_shutting_down)
+                    g_mp_cv.wait(lock);
+                if (g_mp_shutting_down || !rp.connected)
+                    return;
+
+                _mp_switch_to(rpid);
+                // Reset TilesFramework so the reconnecting WebTiles client receives
+                // a full map, player state, doll, and client_path (no stale diff cache!)
+                {
+                    TilesFramework fresh;
+                    fresh.m_wakeup_fd = rp.wakeup_pipe[0];
+                    tiles.swap_with(fresh);
+                }
+                tiles.m_sock_name = guest_sock_path;
+                tiles.m_await_connection = true;
+                if (!tiles.initialise())
+                {
+                    rp.connected = false;
+                    return;
+                }
+                // Re-insert into saved level (or reload from shared save if evicted!)
+                level_id rlvl = rp.current_level;
+                if (!rlvl.is_valid()
+                    || (!g_levels.count(rlvl)
+                        && (!g_shared_save || !g_shared_save->has_chunk(rlvl.describe()))))
+                {
+                    rlvl = level_id(BRANCH_DUNGEON, 1);
+                    you.where_are_you = BRANCH_DUNGEON;
+                    you.depth = 1;
+                }
+                rp.current_level = rlvl;
+                rp.in_dungeon = true;
+                crawl_state.game_started = true;
+                crawl_state.need_save = true;
+                you.save = g_shared_save;
+                bool already = mp_before_load_level(level_id(), rlvl, LOAD_RESTART_GAME);
+                if (!already)
+                {
+                    load_level(DNGN_STONE_STAIRS_UP_I, LOAD_RESTART_GAME, level_id());
+                }
+                else
+                {
+                    you.on_current_level = true;
+                    you.set_level_visited(rlvl);
+                    MPActiveLevel& lvl = *g_levels[rlvl];
+                    for (int opid : lvl.players_present)
+                        if (opid != rpid)
+                            _place_or_sync_avatar(*lvl.lvl_env, *g_players[opid]);
+                }
+
+                if (!in_bounds(you.pos()) || env.mgrid(you.pos()) != NON_MONSTER)
+                    you.position = _find_open_spawn_pos(env, in_bounds(you.pos()) ? you.pos() : coord_def(GXM / 2, GYM / 2));
+
+                player_doll = rp.player_doll_base;
+                rp.equipped_doll = player_doll;
+                fill_doll_equipment(rp.equipped_doll);
+                rp.has_equipped_doll = true;
+
+                los_changed();
+                crawl_view.set_player_at(you.pos(), true);
+                mprf(MSGCH_PLAIN, "<yellow>Welcome back to multiplayer DCSS, %s!</yellow>",
+                     rp.username.c_str());
+                flush_prev_message();
+                tiles.set_ui_state(UI_NORMAL);
+                viewwindow();
+                update_screen();
+                tiles.set_need_redraw();
+                tiles.redraw();
+                tiles.flush_messages();
+                mp_broadcast_message(make_stringf("<lightcyan>%s has reconnected!</lightcyan>",
+                                                  rp.username.c_str()), rpid);
+                if (g_levels.count(rlvl))
+                    _wake_players(g_levels[rlvl]->players_present, true, rpid);
+
+                try
+                {
+                    mp_run_guest_game_loop();
+                }
+                catch (const game_ended_condition& ge)
+                {
+                    if (ge.exit_reason == game_exit::win || ge.exit_reason == game_exit::leave)
+                        rp.escaped = true;
+                    else if (ge.exit_reason == game_exit::death || ge.exit_reason == game_exit::quit)
+                        rp.alive = false;
+                    rp.connected = false;
+                }
+                catch (...)
+                {
+                    rp.connected = false;
+                }
+
+                _mp_switch_to(rpid);
+                if (g_mp_shutting_down)
+                {
+                    rp.in_dungeon = false;
+                    tiles.shutdown();
+                    return;
+                }
+                if (rp.alive && !rp.escaped && g_shared_save)
+                    mp_save_this_guest(false);
+                auto lit = g_levels.find(rp.current_level);
+                if (lit != g_levels.end())
+                {
+                    MPActiveLevel& lvl = *lit->second;
+                    const bool was_last = (lvl.players_present.size() == 1
+                                           && lvl.players_present.count(rpid) == 1);
+                    if (was_last && g_shared_save)
+                    {
+                        unwind_var<package*> save_guard(you.save, g_shared_save);
+                        unwind_bool need_save_guard(crawl_state.need_save, true);
+                        save_level(rp.current_level);
+                    }
+                    if (lvl.view_owner_pid == rpid)
+                    {
+                        _get_level_view(rp, rp.current_level)
+                            .swap_out(*lvl.lvl_env);
+                        lvl.view_owner_pid = -1;
+                    }
+                    lvl.players_present.erase(rpid);
+                    _clear_player_monster_credits(lvl, rpid);
+                    _remove_avatar_from_env(*lvl.lvl_env, rpid);
+                    if (lvl.players_present.empty())
+                        g_levels.erase(lit);
+                    else
+                        _wake_players(lvl.players_present, true, rpid);
+                }
+                if (g_shared_save && !g_mp_shutting_down)
+                    g_shared_save->commit();
+                rp.in_dungeon = false;
+                tiles.flush_messages();
+                tiles.shutdown();
+                _signal_wakeup(*g_players[0]);
+                g_mp_cv.notify_all();
+            });
+            return;
+        }
+    }
+
+    // Create a brand new guest player slot
+    int pid = (int)g_players.size();
+    auto guest = make_unique<MPPlayer>();
+    guest->id = pid;
+    guest->username = username;
+    guest->socket_path = guest_sock_path;
+    guest->is_host = false;
+    guest->connected = true;
+    guest->alive = true;
+
+    guest->p_you = new player();
+    guest->p_options = new game_options(*g_players[0]->p_options);
+    guest->p_options->game.name = username;
+    guest->p_options->no_save = true;
+    guest->p_crawl_state = new game_state();
+    guest->p_clua = new CLua(true);
+    guest->p_crawl_view = new crawl_view_geometry();
+    // Share party-wide dungeon knowledge (TravelCache & StashTracker)!
+    guest->p_travel_cache = g_players[0]->p_travel_cache;
+    guest->p_stash = g_players[0]->p_stash;
+    guest->p_mcache = new mcache_manager();
+    guest->p_shopping_list = new ShoppingList();
+    guest->p_companion_list = new map<mid_t, companion>();
+    guest->p_apostles = new vector<apostle_data>();
+    guest->p_xom_guardians = new vector<xom_guardian_data>();
+    guest->p_msg = mp_create_message_ctx();
+    guest->p_tiles = make_unique<TilesFramework>();
+    guest->scratch_env = make_unique<crawl_environment>();
+    guest->scratch_env->level_map_ids.init(INVALID_MAP_INDEX);
+    guest->scratch_tile_env = make_unique<crawl_tile_environment>();
+    guest->scratch_dungeon_events = make_unique<dgn_event_dispatcher>();
+    guest->scratch_globallos = mp_create_globallos();
+    _init_wakeup_pipe(*guest);
+    guest->p_tiles->m_wakeup_fd = guest->wakeup_pipe[0];
+
+    g_players.push_back(std::move(guest));
+    g_players[pid]->worker = std::thread(_guest_thread_main, pid);
+}
+
+void mp_handle_disconnect_request(const string& username)
+{
+    if (!g_mp_initialized)
+        return;
+
+    for (auto& p : g_players)
+    {
+        if (p->username == username && p->connected && !p->is_host)
+        {
+            p->connected = false;
+            auto lit = g_levels.find(p->current_level);
+            if (lit != g_levels.end())
+            {
+                MPActiveLevel& lvl = *lit->second;
+                lvl.players_present.erase(p->id);
+                _clear_player_monster_credits(lvl, p->id);
+                _remove_avatar_from_env(*lvl.lvl_env, p->id);
+                _wake_players(lvl.players_present, true, p->id);
+            }
+            _signal_wakeup(*p);
+            g_mp_cv.notify_all();
+            mp_broadcast_message(make_stringf("<yellow>%s disconnected.</yellow>",
+                                              username.c_str()),
+                                 p->id);
+            return;
+        }
     }
 }
 

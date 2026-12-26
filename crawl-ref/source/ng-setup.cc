@@ -15,6 +15,9 @@
 #include "item-use.h"
 #include "jobs.h"
 #include "message.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "mutation.h"
 #include "ng-init.h"
 #include "ng-wanderer.h"
@@ -679,11 +682,22 @@ static void _setup_generic(const newgame_def& ng,
     init_companions();
 
     // Create the save file.
+#ifdef MULTIPLAYER
+    if (!mp_is_guest_thread())
+    {
+        if (Options.no_save)
+            you.save = new package();
+        else
+            you.save = new package(get_savedir_filename(you.your_name).c_str(),
+                                   true, true);
+    }
+#else
     if (Options.no_save)
         you.save = new package();
     else
         you.save = new package(get_savedir_filename(you.your_name).c_str(),
                                true, true);
+#endif
 
     // pregen temple -- it's quick and easy, and this prevents a popup from
     // happening. This needs to happen after you.save is created.

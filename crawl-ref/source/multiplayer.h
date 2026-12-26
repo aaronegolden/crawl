@@ -48,6 +48,10 @@ void mp_reacquire_lock_after_io();
 void mp_drain_wakeup_and_redraw();
 void mp_check_pending_death();
 
+// Guest join / disconnect control messages (from WebTiles server)
+void mp_handle_join_request(const string& username, const string& guest_sock_path);
+void mp_handle_disconnect_request(const string& username);
+
 // Multi-level env cache & persistence hooks (called from files.cc / stairs.cc)
 bool mp_before_load_level(const level_id& old_level, const level_id& new_level,
                           load_mode_type load_mode);
@@ -95,5 +99,8 @@ bool mp_monster_should_goldify(const monster& mons);
 // Death & victory
 void mp_notify_player_died(kill_method_type kill_type, const string& killer_name);
 void mp_broadcast_message(const string& msg, int exclude_pid = -1);
+
+// Guest entry point for main game loop (implemented in main.cc)
+void mp_run_guest_game_loop();
 
 #endif // MULTIPLAYER
