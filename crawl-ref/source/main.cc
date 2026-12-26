@@ -156,6 +156,9 @@
 #include "wiz-you.h" // FREEZE_TIME_KEY
 #include "wizard.h" // handle_wizard_command() and enter_explore_mode()
 #include "xom.h" // XOM_CLOUD_TRAIL_TYPE_KEY
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "zot.h"
 
 // ----------------------------------------------------------------------
@@ -284,6 +287,7 @@ int main(int argc, char *argv[])
     real_companion_list = new map<mid_t, companion>();
     real_apostles = new vector<apostle_data>();
     real_xom_guardians = new vector<xom_guardian_data>();
+    mp_init_host();
 #endif
     // do this explicitly so that static initialization order woes can be
     // ignored.
@@ -511,6 +515,10 @@ NORETURN static void _launch_game()
 
     // Initialise save game so we can recover from crashes on D:1.
     save_game_state();
+
+#ifdef MULTIPLAYER
+    mp_host_entered_dungeon();
+#endif
 
 #ifdef USE_TILE_WEB
     // Send initial game state before we do any UI updates

@@ -40,6 +40,9 @@
 #include "unicode.h"
 #include "version.h"
 #include "view.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "ui.h"
 
 static struct termios def_term;
@@ -56,8 +59,13 @@ static struct termios game_term;
 #define HEADLESS_COLS 80
 
 // for some reason we use 1 indexing internally
+#ifdef MULTIPLAYER
+static thread_local int headless_x = 1;
+static thread_local int headless_y = 1;
+#else
 static int headless_x = 1;
 static int headless_y = 1;
+#endif
 
 // Its best if curses comes at the end (name conflicts with Solaris). -- bwr
 #ifndef CURSES_INCLUDE_FILE
@@ -71,19 +79,34 @@ static int headless_y = 1;
 #endif
 
 static bool _headless_mode = false;
-bool in_headless_mode() { return _headless_mode; }
+bool in_headless_mode()
+{
+#ifdef MULTIPLAYER
+    return _headless_mode || mp_is_guest_thread();
+#else
+    return _headless_mode;
+#endif
+}
 void enter_headless_mode() { _headless_mode = true; }
 
 // Globals holding current text/backg. colours
 // Note that these are internal colours, *not* curses colors.
 /** @brief The current foreground @em colour. */
+#ifdef MULTIPLAYER
+static thread_local COLOURS FG_COL = LIGHTGREY;
+#else
 static COLOURS FG_COL = LIGHTGREY;
+#endif
 
 /** @brief The default foreground @em colour. */
 static COLOURS FG_COL_DEFAULT = LIGHTGREY;
 
 /** @brief The current background @em colour. */
+#ifdef MULTIPLAYER
+static thread_local COLOURS BG_COL = BLACK;
+#else
 static COLOURS BG_COL = BLACK;
+#endif
 
 /** @brief The default background @em colour. */
 static COLOURS BG_COL_DEFAULT = BLACK;
@@ -455,7 +478,7 @@ static void termio_init()
 void set_mouse_enabled(bool enabled)
 {
 #ifdef NCURSES_MOUSE_VERSION
-    if (_headless_mode)
+    if (in_headless_mode())
         return;
     const int mask = enabled ? ALL_MOUSE_EVENTS | REPORT_MOUSE_POSITION : 0;
     mmask_t oldmask = 0;
@@ -504,7 +527,11 @@ static int proc_mouse_event(int c, const MEVENT *me)
 
 static int curses_pending_key = 0;
 #ifdef USE_TILE_WEB
+#ifdef MULTIPLAYER
+static thread_local int tiles_pending_key = 0;
+#else
 static int tiles_pending_key = 0;
+#endif
 #endif
 
 static bool _curses_fetch_pending_key(bool blocking)
@@ -635,7 +662,7 @@ static int _headless_getch_ck()
 
 int getch_ck()
 {
-    if (_headless_mode)
+    if (in_headless_mode())
         return _headless_getch_ck();
 
     while (true)
@@ -839,7 +866,7 @@ static void _headless_startup()
 
 void console_startup()
 {
-    if (_headless_mode)
+    if (in_headless_mode())
     {
         _headless_startup();
         return;
@@ -903,7 +930,7 @@ void console_startup()
 
 void console_shutdown()
 {
-    if (_headless_mode)
+    if (in_headless_mode())
         return;
 
     // resetty();
@@ -945,7 +972,7 @@ void cprintf(const char *format, ...)
 void putwch(char32_t chr)
 {
     wchar_t c = chr; // ??
-    if (_headless_mode)
+    if (in_headless_mode())
     {
         // simulate cursor movement and wrapping
         headless_x += c ? wcwidth(chr) : 0;
@@ -1000,7 +1027,7 @@ void puttext(int x1, int y1, const crawl_view_buffer &vbuf)
 void update_screen()
 {
     // In objstat, headless, and similar modes, there might not be a screen to update.
-    if (stdscr)
+    if (stdscr && !in_headless_mode())
     {
         // Refreshing the default colors helps keep colors synced in ttyrecs.
         curs_set_default_colors();
@@ -1014,7 +1041,7 @@ void update_screen()
 
 void clear_to_end_of_line()
 {
-    if (!_headless_mode)
+    if (!in_headless_mode())
     {
         textcolour(LIGHTGREY);
         textbackground(BLACK);
@@ -1067,7 +1094,7 @@ suppress_dgl_clrscr::~suppress_dgl_clrscr()
 
 void clrscr_sys()
 {
-    if (_headless_mode)
+    if (in_headless_mode())
     {
         headless_x = 1;
         headless_y = 1;
@@ -1602,7 +1629,7 @@ static COLOURS curses_color_to_internal_colour(short col)
 
 void textcolour(int col)
 {
-    if (!_headless_mode)
+    if (!in_headless_mode())
     {
         const auto style = curs_attr_fg(col);
         attr_set(style.attr, style.color_pair, nullptr);
@@ -1631,7 +1658,7 @@ COLOURS default_hover_colour()
 
 void textbackground(int col)
 {
-    if (!_headless_mode)
+    if (!in_headless_mode())
     {
         const auto style = curs_attr_bg(col);
         attr_set(style.attr, style.color_pair, nullptr);
@@ -1644,7 +1671,7 @@ void textbackground(int col)
 
 void gotoxy_sys(int x, int y)
 {
-    if (_headless_mode)
+    if (in_headless_mode())
     {
         headless_x = x;
         headless_y = y;
@@ -1797,7 +1824,7 @@ static curses_style flip_colour(curses_style style)
 
 void fakecursorxy(int x, int y)
 {
-    if (_headless_mode)
+    if (in_headless_mode())
     {
         gotoxy_sys(x, y);
         set_cursor_region(GOTO_CRT);
@@ -1818,7 +1845,7 @@ void fakecursorxy(int x, int y)
 
 int wherex()
 {
-    if (_headless_mode)
+    if (in_headless_mode())
         return headless_x;
     else
         return getcurx(stdscr) + 1;
@@ -1826,7 +1853,7 @@ int wherex()
 
 int wherey()
 {
-    if (_headless_mode)
+    if (in_headless_mode())
         return headless_y;
     else
         return getcury(stdscr) + 1;
@@ -1846,8 +1873,11 @@ void delay(unsigned int time)
     }
 #endif
 
-    refresh();
-    wait_for_hups(time);
+    if (!in_headless_mode())
+    {
+        refresh();
+        wait_for_hups(time);
+    }
 }
 
 static bool _headless_kbhit()
@@ -1869,7 +1899,7 @@ static bool _headless_kbhit()
 /* This is Juho Snellman's modified kbhit, to work with macros */
 bool kbhit()
 {
-    if (_headless_mode)
+    if (in_headless_mode())
         return _headless_kbhit();
 
     if (_curses_has_key())

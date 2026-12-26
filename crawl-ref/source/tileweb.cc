@@ -72,6 +72,9 @@
 #include "viewchar.h"
 #include "viewgeom.h"
 #include "view.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "xom.h"
 
 //#define DEBUG_WEBSOCKETS
@@ -362,7 +365,34 @@ void TilesFramework::_await_connection()
         return;
 
     while (m_dest_addrs.size() == 0)
+    {
+#ifdef MULTIPLAYER
+        int sock = m_sock;
+        int wfd = mp_get_wakeup_fd();
+        mp_release_lock_for_io();
+        fd_set fds;
+        FD_ZERO(&fds);
+        FD_SET(sock, &fds);
+        int maxfd = sock;
+        if (wfd >= 0)
+        {
+            FD_SET(wfd, &fds);
+            if (wfd > maxfd)
+                maxfd = wfd;
+        }
+        int r = select(maxfd + 1, &fds, nullptr, nullptr, nullptr);
+        mp_reacquire_lock_after_io();
+        if (r <= 0)
+            continue;
+        if (wfd >= 0 && FD_ISSET(wfd, &fds))
+        {
+            mp_drain_wakeup_and_redraw();
+            if (!FD_ISSET(sock, &fds))
+                continue;
+        }
+#endif
         _receive_control_message();
+    }
 }
 
 wint_t TilesFramework::_receive_control_message()
@@ -735,9 +765,24 @@ wint_t TilesFramework::await_input(bool(*has_console_input)())
 
     while (true)
     {
+#ifdef MULTIPLAYER
+        mp_drain_wakeup_and_redraw();
+        const int sock = m_sock;
+        const int wakeup_fd = mp_get_wakeup_fd();
+        const bool is_guest = mp_is_guest_thread();
+        maxfd = max(sock, wakeup_fd);
+#endif
         FD_ZERO(&fds);
+#ifdef MULTIPLAYER
+        if (!is_guest)
+            FD_SET(STDIN_FILENO, &fds);
+        if (wakeup_fd >= 0)
+            FD_SET(wakeup_fd, &fds);
+        FD_SET(sock, &fds);
+#else
         FD_SET(STDIN_FILENO, &fds);
         FD_SET(m_sock, &fds);
+#endif
 
         tiles.flush_messages();
 
@@ -746,8 +791,14 @@ wint_t TilesFramework::await_input(bool(*has_console_input)())
             pthread_sigmask(SIG_BLOCK, &signals_to_wait_for, nullptr);
             if (has_console_input())
                 return 0;
+#ifdef MULTIPLAYER
+            mp_release_lock_for_io();
+#endif
             result = pselect(maxfd + 1, &fds, nullptr, nullptr, nullptr,
                              &saved_sig_mask.old);
+#ifdef MULTIPLAYER
+            mp_reacquire_lock_after_io();
+#endif
         }
 
         if (has_console_input())
@@ -756,7 +807,13 @@ wint_t TilesFramework::await_input(bool(*has_console_input)())
             continue;
         if (result > 0)
         {
+#ifdef MULTIPLAYER
+            if (wakeup_fd >= 0 && FD_ISSET(wakeup_fd, &fds))
+                mp_drain_wakeup_and_redraw();
             if (FD_ISSET(m_sock, &fds))
+#else
+            if (FD_ISSET(m_sock, &fds))
+#endif
             {
                 c = _receive_control_message();
                 if (c != 0)
