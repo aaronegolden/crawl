@@ -19,6 +19,9 @@
 #include "libutil.h"
 #include "windowmanager.h"
 #include "ui-scissor.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 
 #ifdef USE_TILE_LOCAL
 # include "glwrapper.h"
@@ -2555,8 +2558,16 @@ void UIRoot::render()
     }
 #endif
 
+#ifdef MULTIPLAYER
+    // Guests are headless only with respect to the host's curses terminal, not
+    // WebTiles! They must still render UIRoot so CRT menus (e.g. SkillMenu 'm')
+    // populate tiles.m_text_menu for their WebTiles client.
+    if (!needs_paint || (in_headless_mode() && !mp_is_guest_thread()))
+        return;
+#else
     if (!needs_paint || in_headless_mode())
         return;
+#endif
 
 #ifdef USE_TILE_LOCAL
     glmanager->reset_view_for_redraw();

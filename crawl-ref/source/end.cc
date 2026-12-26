@@ -28,6 +28,9 @@
 #include "macro.h"
 #include "message.h"
 #include "misc.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "prompt.h"
 #include "religion.h"
 #include "startup.h"
@@ -145,6 +148,11 @@ bool CrawlIsCrashing = false;
 
 NORETURN void end(int exit_code, bool print_error, const char *format, ...)
 {
+#ifdef MULTIPLAYER
+    if (mp_is_guest_thread())
+        game_ended(exit_code ? game_exit::crash : game_exit::quit);
+    mp_shutdown();
+#endif
     disable_other_crashes();
 
     // Let "error" go out of scope for valgrind's sake.

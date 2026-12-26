@@ -330,7 +330,8 @@ catch2-tests/test_spl-util.o
 
 WEBTILES_OBJECTS = \
 tileweb.o \
-tileweb-text.o
+tileweb-text.o \
+multiplayer.o
 
 YACC_OBJECTS = \
 util/levcomp.tab.o \
