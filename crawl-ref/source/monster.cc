@@ -4,6 +4,9 @@
 **/
 
 #include "AppHdr.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 
 #include <cmath>
 #include <algorithm>
@@ -4280,6 +4283,11 @@ int monster::hurt(const actor *agent, int amount, beam_type flavour,
     {
         return 0;
     }
+
+#ifdef MULTIPLAYER
+    if (mp_is_player_avatar(*this))
+        return mp_avatar_hurt(*this, agent, amount, flavour, kill_type);
+#endif
 
     if (damage_immune(agent))
     {

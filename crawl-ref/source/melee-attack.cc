@@ -42,6 +42,9 @@
 #include "mon-place.h"
 #include "mon-poly.h"
 #include "mon-tentacle.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "nearby-danger.h"
 #include "religion.h"
 #include "shout.h"
@@ -329,6 +332,15 @@ void melee_attack::handle_phase_blocked()
                                  : attacker->name(DESC_ITS).c_str());
         mpr(block_event_string(defender, atk_name));
     }
+#ifdef MULTIPLAYER
+    if (defender->is_monster() && mp_is_player_avatar(*defender->as_monster()))
+    {
+        mp_avatar_notify_message(
+            *defender->as_monster(),
+            make_stringf("You block %s attack.",
+                         attacker->name(DESC_ITS, true).c_str()));
+    }
+#endif
 
     if (defender->divinely_shielded()
         && coinflip() && attacker->res_blind() <= 1)
@@ -377,6 +389,17 @@ void melee_attack::handle_phase_dodged()
                  defender_name(true).c_str());
         }
     }
+#ifdef MULTIPLAYER
+    if (!attacker->is_player() && defender->is_monster()
+        && mp_is_player_avatar(*defender->as_monster()))
+    {
+        mp_avatar_notify_message(
+            *defender->as_monster(),
+            make_stringf("%s%s misses you.",
+                         uppercase_first(attacker->name(DESC_THE, true)).c_str(),
+                         evasion_margin_adverb().c_str()));
+    }
+#endif
 
     if (attacker->is_player())
     {
@@ -946,6 +969,18 @@ bool melee_attack::handle_phase_hit()
                 defender_name(true).c_str(),
                 attacker->is_player() ? "do" : "does");
         }
+#ifdef MULTIPLAYER
+        if (!attacker->is_player() && defender->is_monster()
+            && mp_is_player_avatar(*defender->as_monster()))
+        {
+            const string verb = attacker->conj_verb(mons_attack_verb());
+            mp_avatar_notify_message(
+                *defender->as_monster(),
+                make_stringf("%s %s you but does no damage.",
+                             uppercase_first(attacker->name(DESC_THE, true)).c_str(),
+                             verb.c_str()));
+        }
+#endif
     }
 
     maybe_trigger_jinxbite();

@@ -288,6 +288,187 @@ static MPPlayerLevelView& _get_level_view(MPPlayer& p, const level_id& lid)
     return *it->second;
 }
 
+static monster* _find_avatar_in_env(crawl_environment& e, int pid)
+{
+    for (int i = 0; i < MAX_MONSTERS; ++i)
+    {
+        monster& m = e.mons[i];
+        if (m.alive() && m.props.exists(MP_PLAYER_ID_KEY)
+            && m.props[MP_PLAYER_ID_KEY].get_int() == pid)
+        {
+            return &m;
+        }
+    }
+    return nullptr;
+}
+
+static void _remove_avatar_from_env(crawl_environment& e, int pid,
+                                    coord_def* out_synced_pos = nullptr)
+{
+    monster* m = _find_avatar_in_env(e, pid);
+    if (!m)
+        return;
+
+    const coord_def mpos = m->pos();
+    if (out_synced_pos && in_bounds(mpos))
+        *out_synced_pos = mpos;
+
+    if (in_bounds(mpos) && e.mgrid(mpos) == m->mindex())
+        e.mgrid(mpos) = NON_MONSTER;
+    m->reset();
+}
+
+static coord_def _find_open_spawn_pos(crawl_environment& e, const coord_def& pref)
+{
+    auto is_ok = [&](const coord_def& c) -> bool {
+        if (!in_bounds(c))
+            return false;
+        if (e.mgrid(c) != NON_MONSTER)
+            return false;
+        const dungeon_feature_type feat = e.grid(c);
+        return !feat_is_solid(feat) && !feat_is_lava(feat)
+               && feat != DNGN_DEEP_WATER && feat != DNGN_TRAP_SHAFT;
+    };
+
+    if (in_bounds(pref) && is_ok(pref))
+        return pref;
+
+    for (int rad = 1; rad <= 10; ++rad)
+    {
+        for (int dy = -rad; dy <= rad; ++dy)
+            for (int dx = -rad; dx <= rad; ++dx)
+            {
+                if (max(abs(dx), abs(dy)) != rad)
+                    continue;
+                coord_def c = pref + coord_def(dx, dy);
+                if (is_ok(c))
+                    return c;
+            }
+    }
+
+    for (rectangle_iterator ri(1); ri; ++ri)
+        if (is_ok(*ri))
+            return *ri;
+
+    return pref;
+}
+
+static void _populate_avatar_from_player(monster& m, const MPPlayer& p)
+{
+    const player& pl = *p.p_you;
+    m.type = MONS_PLAYER_ILLUSION;
+    m.base_monster = MONS_NO_MONSTER;
+    m.mname = pl.your_name.empty() ? p.username : pl.your_name;
+    m.base_attitude = ATT_FRIENDLY;
+    m.behaviour = BEH_WANDER;
+    m.foe = MHITNOT;
+    m.set_hit_dice(max(1, pl.experience_level));
+    m.max_hit_points = max(1, pl.hp_max);
+    m.hit_points = max(1, pl.hp);
+    m.speed = 10;
+    m.speed_increment = 70;
+    m.colour = LIGHTCYAN;
+    m.flags |= MF_NO_REWARD | MF_NAME_REPLACE | MF_NO_REGEN;
+    m.props[MP_PLAYER_ID_KEY] = p.id;
+
+    if (!m.ghost)
+        m.ghost.reset(new ghost_demon());
+    ghost_demon& g = *m.ghost;
+    g.name = m.mname;
+    g.species = pl.species;
+    g.job = pl.char_class;
+    g.religion = pl.religion;
+    g.xl = pl.experience_level;
+    g.max_hp = max(1, pl.hp_max);
+    g.ac = max(0, pl.armour_class_scaled(1));
+    g.ev = max(0, pl.evasion_scaled(1));
+    g.willpower = max(10, pl.willpower());
+    g.damage = 5;
+    g.speed = 10;
+    g.move_energy = 10;
+    g.see_invis = pl.can_see_invisible();
+    g.flies = pl.airborne();
+    g.colour = LIGHTCYAN;
+}
+
+static int _place_or_sync_avatar(crawl_environment& e, MPPlayer& p)
+{
+    if (!p.in_dungeon || !p.alive || !p.connected || p.escaped || !p.p_you)
+        return NON_MONSTER;
+
+    coord_def pos = p.p_you->pos();
+    if (!in_bounds(pos))
+        return NON_MONSTER;
+
+    monster* m = _find_avatar_in_env(e, p.id);
+    if (!m)
+    {
+        // Find a free monster slot directly in `e`
+        int free_idx = -1;
+        for (int i = 0; i < MAX_MONSTERS; ++i)
+        {
+            if (e.mons[i].type == MONS_NO_MONSTER)
+            {
+                free_idx = i;
+                break;
+            }
+        }
+        if (free_idx < 0)
+            return NON_MONSTER;
+
+        m = &e.mons[free_idx];
+        m->reset();
+        if (p.avatar_mid == 0)
+        {
+            m->set_new_monster_id();
+            p.avatar_mid = m->mid;
+        }
+        else
+            m->mid = p.avatar_mid;
+        if (free_idx >= e.max_mon_index)
+            e.max_mon_index = free_idx + 1;
+    }
+    else
+    {
+        if (in_bounds(m->pos()) && e.mgrid(m->pos()) == m->mindex())
+            e.mgrid(m->pos()) = NON_MONSTER;
+    }
+
+    // Make sure target cell isn't occupied by another monster
+    if (e.mgrid(pos) != NON_MONSTER)
+    {
+        pos = _find_open_spawn_pos(e, pos);
+        p.p_you->position = pos;
+    }
+
+    _populate_avatar_from_player(*m, p);
+    m->set_position(pos);
+    e.mgrid(pos) = m->mindex();
+    return m->mindex();
+}
+
+static void _remap_foes_on_switch(crawl_environment& e,
+                                  int old_avatar_idx, int cur_avatar_idx)
+{
+    for (int i = 0; i < MAX_MONSTERS; ++i)
+    {
+        monster& m = e.mons[i];
+        if (!m.alive() || m.props.exists(MP_PLAYER_ID_KEY))
+            continue;
+        if (m.foe == MHITYOU)
+        {
+            if (old_avatar_idx != NON_MONSTER)
+                m.foe = old_avatar_idx;
+            else
+                m.foe = MHITNOT;
+        }
+        else if (cur_avatar_idx != NON_MONSTER && m.foe == cur_avatar_idx)
+        {
+            m.foe = MHITYOU;
+        }
+    }
+}
+
 static void _mp_switch_to(int target_pid)
 {
     if (!g_mp_initialized || g_active_pid == target_pid)
@@ -307,6 +488,11 @@ static void _mp_switch_to(int target_pid)
         old.has_equipped_doll = true;
     }
 
+    int old_avatar_idx = NON_MONSTER;
+    const bool same_level = (old.in_dungeon && cur.in_dungeon
+                             && !old.in_excursion && !cur.in_excursion
+                             && old.current_level == cur.current_level);
+
     if (old.in_dungeon)
     {
         auto it = g_levels.find(old.current_level);
@@ -319,6 +505,13 @@ static void _mp_switch_to(int target_pid)
                     .swap_out(*old_lvl.lvl_env);
                 old_lvl.view_owner_pid = -1;
             }
+            if (old.alive && old.connected && !old.escaped)
+                old_avatar_idx = _place_or_sync_avatar(*old_lvl.lvl_env, old);
+            else
+                _remove_avatar_from_env(*old_lvl.lvl_env, old.id);
+
+            if (!same_level)
+                _remap_foes_on_switch(*old_lvl.lvl_env, old_avatar_idx, NON_MONSTER);
         }
     }
 
@@ -357,6 +550,27 @@ static void _mp_switch_to(int target_pid)
             real_tile_env = cur_lvl.lvl_tile_env.get();
             real_dungeon_events = cur_lvl.lvl_dungeon_events.get();
             mp_set_globallos(cur_lvl.globallos);
+
+            // Remove cur's own avatar (syncing any swap/push position back!)
+            coord_def synced_pos;
+            monster* cur_av = _find_avatar_in_env(*cur_lvl.lvl_env, cur.id);
+            int cur_avatar_idx = cur_av ? cur_av->mindex() : NON_MONSTER;
+            if (cur_av)
+            {
+                _remove_avatar_from_env(*cur_lvl.lvl_env, cur.id, &synced_pos);
+                if (in_bounds(synced_pos))
+                {
+                    // Clear stale avatar ghost from shared map_knowledge at cur's tile
+                    cur_lvl.lvl_env->map_knowledge(synced_pos).clear_monster();
+                    if (cur.p_you->pos() != synced_pos)
+                        cur.p_you->position = synced_pos;
+                }
+            }
+
+            // Remap monster foes so monsters keep targeting the right player!
+            _remap_foes_on_switch(*cur_lvl.lvl_env,
+                                  same_level ? old_avatar_idx : NON_MONSTER,
+                                  cur_avatar_idx);
 
             if (cur_lvl.view_owner_pid != cur.id)
             {
@@ -631,6 +845,122 @@ void mp_check_pending_death()
         you.hp = 0;
         player_die(cause, MID_NOBODY, 0, nullptr, src.empty() ? nullptr : src.c_str());
     }
+}
+
+bool mp_is_player_avatar(const monster& mon)
+{
+    return mon.props.exists(MP_PLAYER_ID_KEY);
+}
+
+int mp_avatar_player_id(const monster& mon)
+{
+    if (!mon.props.exists(MP_PLAYER_ID_KEY))
+        return -1;
+    return mon.props[MP_PLAYER_ID_KEY].get_int();
+}
+
+int mp_avatar_hurt(monster& avatar, const actor* agent, int amount,
+                   beam_type flavour, kill_method_type kill_type)
+{
+    UNUSED(flavour);
+    if (amount <= 0)
+        return 0;
+
+    int target_pid = mp_avatar_player_id(avatar);
+    if (target_pid < 0 || target_pid >= (int)g_players.size())
+        return 0;
+
+    MPPlayer& target = *g_players[target_pid];
+    if (!target.alive || !target.p_you)
+        return 0;
+
+    // Co-op self-harm parity: melee bumps swap places (never melee attack),
+    // whereas player/ally spells, explosions, and effects that can hurt the
+    // caster also hurt teammates!
+    if (agent && agent->is_player() && kill_type == KILLED_BY_MONSTER)
+        return 0;
+    if (agent && agent->is_monster() && mp_is_player_avatar(*agent->as_monster())
+        && kill_type == KILLED_BY_MONSTER)
+    {
+        return 0;
+    }
+
+    // Apply damage directly to the real player's HP
+    const string attacker_name = (agent && agent->is_player())
+                                 ? mp_current_player_name()
+                                 : (agent ? agent->name(DESC_THE, true) : "something");
+    target.p_you->hp -= amount;
+
+    // Deliver combat message to target player's own message window
+    {
+        mp_message_ctx* prev_msg = mp_get_message_ctx();
+        player* prev_you = real_you;
+        mp_set_message_ctx(target.p_msg);
+        real_you = target.p_you;
+        mprf(MSGCH_DANGER, "%s hits you for %d damage! (HP: %d/%d)",
+             uppercase_first(attacker_name).c_str(), amount,
+             max(0, target.p_you->hp), target.p_you->hp_max);
+        flush_prev_message();
+        real_you = prev_you;
+        mp_set_message_ctx(prev_msg);
+    }
+
+    if (target.p_you->hp <= 0)
+    {
+        target.p_you->hp = 0;
+        target.pending_death = true;
+        target.pending_death_cause = kill_type;
+        target.pending_death_source = attacker_name;
+        avatar.hit_points = 0;
+        // Clear avatar from grid so monsters stop hitting a fallen player
+        if (in_bounds(avatar.pos()) && env.mgrid(avatar.pos()) == avatar.mindex())
+            env.mgrid(avatar.pos()) = NON_MONSTER;
+        avatar.reset();
+    }
+    else
+    {
+        avatar.hit_points = target.p_you->hp;
+    }
+
+    target.needs_redraw = true;
+    _signal_wakeup(target);
+    g_mp_cv.notify_all();
+    return amount;
+}
+
+void mp_avatar_notify_message(const monster& avatar, const string& msg)
+{
+    int target_pid = mp_avatar_player_id(avatar);
+    if (target_pid < 0 || target_pid >= (int)g_players.size())
+        return;
+
+    MPPlayer& target = *g_players[target_pid];
+    if (!target.alive || !target.p_you || !target.connected)
+        return;
+
+    mp_message_ctx* prev_msg = mp_get_message_ctx();
+    player* prev_you = real_you;
+    mp_set_message_ctx(target.p_msg);
+    real_you = target.p_you;
+    mprf(MSGCH_PLAIN, "%s", msg.c_str());
+    flush_prev_message();
+    real_you = prev_you;
+    mp_set_message_ctx(prev_msg);
+
+    target.needs_redraw = true;
+    _signal_wakeup(target);
+    g_mp_cv.notify_all();
+}
+
+bool mp_get_player_doll(int pid, dolls_data& out_doll)
+{
+    if (!g_mp_initialized || pid < 0 || pid >= (int)g_players.size())
+        return false;
+    const MPPlayer& p = *g_players[pid];
+    if (!p.has_equipped_doll)
+        return false;
+    out_doll = p.equipped_doll;
+    return true;
 }
 
 void mp_broadcast_message(const string& msg, int exclude_pid)

@@ -48,6 +48,14 @@ void mp_reacquire_lock_after_io();
 void mp_drain_wakeup_and_redraw();
 void mp_check_pending_death();
 
+// Player avatar helpers (remote teammates represented as friendly monsters)
+bool mp_is_player_avatar(const monster& mon);
+int mp_avatar_player_id(const monster& mon);
+int mp_avatar_hurt(monster& avatar, const actor* agent, int amount,
+                   beam_type flavour, kill_method_type kill_type);
+void mp_avatar_notify_message(const monster& avatar, const string& msg);
+bool mp_get_player_doll(int pid, dolls_data& out_doll);
+
 // Broadcast messaging
 void mp_broadcast_message(const string& msg, int exclude_pid = -1);
 

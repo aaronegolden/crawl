@@ -29,6 +29,9 @@
 #include "mon-movetarget.h"
 #include "mon-speak.h"
 #include "mon-tentacle.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "ouch.h"
 #include "player-notices.h"
 #include "religion.h"
@@ -478,7 +481,21 @@ void handle_behaviour(monster* mon)
         && !mon->has_ench(ENCH_DAZED)
         && !one_chance_in(3))
     {
+#ifdef MULTIPLAYER
+        // Another player's avatar is a real player, not a disposable summon:
+        // only switch away from them to `you` if `you` are strictly closer
+        // (or the monster can no longer see them).
+        const monster& cur_foe = env.mons[mon->foe];
+        if (!mp_is_player_avatar(cur_foe)
+            || !mon->can_see(cur_foe)
+            || grid_distance(mon->pos(), you.pos())
+               < grid_distance(mon->pos(), cur_foe.pos()))
+        {
+            mon->foe = MHITYOU;
+        }
+#else
         mon->foe = MHITYOU;
+#endif
     }
 
     // Validate current target again.
@@ -1075,6 +1092,13 @@ void behaviour_event(monster* mon, mon_event_type event, const actor *src,
     if (!mon->alive())
         return;
 
+#ifdef MULTIPLAYER
+    // Teammate player avatars are controlled by real players, never monster AI;
+    // friendly-fire spells/explosions must never turn them hostile.
+    if (mp_is_player_avatar(*mon))
+        return;
+#endif
+
     // Tesseracts react to nothing at all unless activated.
     if (mon->type == MONS_BOUNDLESS_TESSERACT
         && !you.props.exists(TESSERACT_SPAWN_COUNTER_KEY))
@@ -1433,6 +1457,13 @@ void behaviour_event(monster* mon, mon_event_type event, const actor *src,
     // That might have made the monster leave the level.
     if (!mon->alive())
         return;
+
+#ifdef MULTIPLAYER
+    // Teammate player avatars are controlled by real players, never monster AI;
+    // friendly-fire spells/explosions must never turn them hostile.
+    if (mp_is_player_avatar(*mon))
+        return;
+#endif
 
     ASSERT_IN_BOUNDS_OR_ORIGIN(mon->target);
 
