@@ -1504,6 +1504,201 @@ void mp_world_reacts()
     }
 }
 
+// =========================================================================
+// Shared Co-op Progression
+// =========================================================================
+
+void mp_share_exp(int experience, xp_tracking_type xp_tracking)
+{
+    if (!g_mp_initialized || g_in_share_sync || experience <= 0)
+        return;
+
+    unwind_bool guard(g_in_share_sync, true);
+    const int src_pid = tl_my_pid;
+
+    for (auto& p : g_players)
+    {
+        if (p->id == src_pid || !p->in_dungeon || !p->alive || p->escaped)
+            continue;
+
+        MPContextGuard ctx(p->id);
+        const unsigned int exp_gain = gain_exp(experience);
+        PlaceInfo delta;
+        delta.mon_kill_exp += exp_gain;
+        you.global_info += delta;
+        you.get_place_info() += delta;
+        LevelXPInfo xp_delta;
+        if (xp_tracking == XP_NON_VAULT)
+            xp_delta.non_vault_xp += exp_gain;
+        else if (xp_tracking == XP_VAULT)
+            xp_delta.vault_xp += exp_gain;
+        you.global_xp_info += xp_delta;
+        you.get_level_xp_info() += xp_delta;
+        p->needs_redraw = true;
+        _signal_wakeup(*p);
+    }
+}
+
+void mp_share_gold(int new_gold)
+{
+    if (!g_mp_initialized || g_in_share_sync)
+        return;
+
+    unwind_bool guard(g_in_share_sync, true);
+    g_shared_gold = max(0, new_gold);
+    const int src_pid = tl_my_pid;
+
+    for (auto& p : g_players)
+    {
+        if (p->id == src_pid || !p->p_you)
+            continue;
+        p->p_you->gold = g_shared_gold;
+        if (p->in_dungeon && p->alive)
+        {
+            if (p->p_shopping_list && !p->p_shopping_list->empty())
+            {
+                MPContextGuard ctx(p->id);
+                shopping_list.refresh();
+            }
+            p->needs_redraw = true;
+            _signal_wakeup(*p);
+        }
+    }
+}
+
+void mp_share_spells(const vector<spell_type>& spells)
+{
+    if (!g_mp_initialized || g_in_share_sync || spells.empty())
+        return;
+
+    unwind_bool guard(g_in_share_sync, true);
+    for (spell_type sp : spells)
+        if (sp >= 0 && sp < NUM_SPELLS)
+            g_shared_spells.set(sp, true);
+
+    const int src_pid = tl_my_pid;
+    const string src_name = mp_current_player_name();
+
+    for (auto& p : g_players)
+    {
+        if (p->id == src_pid || !p->in_dungeon || !p->alive || p->escaped)
+            continue;
+        MPContextGuard ctx(p->id);
+        if (you.has_mutation(MUT_INNATE_CASTER))
+            continue;
+        if (library_add_spells(spells, true))
+        {
+            mprf(MSGCH_PLAIN, "<lightcyan>%s added new spell(s) to the party spell library.</lightcyan>",
+                 src_name.c_str());
+            flush_prev_message();
+            p->needs_redraw = true;
+            _signal_wakeup(*p);
+        }
+    }
+}
+
+void mp_share_rune(rune_type rune)
+{
+    if (!g_mp_initialized || g_in_share_sync)
+        return;
+
+    unwind_bool guard(g_in_share_sync, true);
+    if (rune >= 0 && rune < NUM_RUNE_TYPES)
+        g_shared_runes.set(rune);
+
+    const int src_pid = tl_my_pid;
+    const string src_name = mp_current_player_name();
+
+    for (auto& p : g_players)
+    {
+        if (p->id == src_pid || !p->p_you)
+            continue;
+        if (!p->p_you->runes[rune])
+        {
+            p->p_you->runes.set(rune);
+            if (p->in_dungeon && p->alive)
+            {
+                MPContextGuard ctx(p->id);
+                mprf(MSGCH_ORB, "<lightmagenta>%s collected the %s rune for the party! (%d runes total)</lightmagenta>",
+                     src_name.c_str(), rune_type_name(rune), runes_in_pack());
+                flush_prev_message();
+                p->needs_redraw = true;
+                _signal_wakeup(*p);
+            }
+        }
+    }
+}
+
+void mp_share_orb()
+{
+    if (!g_mp_initialized || g_in_share_sync)
+        return;
+
+    unwind_bool guard(g_in_share_sync, true);
+    g_shared_orb = true;
+
+    const int src_pid = tl_my_pid;
+    const string src_name = mp_current_player_name();
+
+    for (auto& p : g_players)
+    {
+        if (p->id == src_pid || !p->p_you)
+            continue;
+        p->p_you->chapter = CHAPTER_ESCAPING;
+        if (p->in_dungeon && p->alive && !p->escaped)
+        {
+            MPContextGuard ctx(p->id);
+            mprf(MSGCH_ORB, "<lightmagenta>%s has picked up the Orb of Zot! Escape the dungeon!</lightmagenta>",
+                 src_name.c_str());
+            flush_prev_message();
+            p->needs_redraw = true;
+            _signal_wakeup(*p);
+        }
+    }
+}
+
+void mp_share_item_id(object_class_type base_type, int sub_type)
+{
+    if (!g_mp_initialized || g_in_share_sync)
+        return;
+    if (base_type != OBJ_POTIONS && base_type != OBJ_SCROLLS
+        && base_type != OBJ_JEWELLERY && base_type != OBJ_WANDS)
+    {
+        return;
+    }
+
+    unwind_bool guard(g_in_share_sync, true);
+    const int src_pid = tl_my_pid;
+    for (auto& p : g_players)
+    {
+        if (p->id == src_pid || !p->p_you)
+            continue;
+        if (sub_type >= 0 && sub_type < 50)
+            p->p_you->type_ids[base_type][sub_type] = true;
+    }
+}
+
+void mp_share_level_visited(const level_id& level)
+{
+    if (!g_mp_initialized || g_in_share_sync || !level.is_valid())
+        return;
+
+    unwind_bool guard(g_in_share_sync, true);
+    g_shared_visited_levels.insert(level);
+    const int src_pid = tl_my_pid;
+    for (auto& p : g_players)
+    {
+        if (p->id == src_pid || !p->p_you)
+            continue;
+        p->p_you->set_level_visited(level);
+    }
+}
+
+bool mp_party_has_orb()
+{
+    return g_shared_orb;
+}
+
 void mp_broadcast_message(const string& msg, int exclude_pid)
 {
     if (!g_mp_initialized)

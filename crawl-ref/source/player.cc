@@ -4,6 +4,9 @@
 **/
 
 #include "AppHdr.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 
 #include "player.h"
 
@@ -8666,6 +8669,9 @@ void player::set_gold(int amount)
     {
         const int old_gold = gold;
         gold = amount;
+#ifdef MULTIPLAYER
+        mp_share_gold(gold);
+#endif
         shopping_list.gold_changed(old_gold, gold);
 
         // XXX: this might benefit from being in its own function

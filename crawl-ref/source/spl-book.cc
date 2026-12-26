@@ -4,6 +4,9 @@
 **/
 
 #include "AppHdr.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 
 #include "options.h"
 #include "spl-book.h"
@@ -460,6 +463,10 @@ bool library_add_spells(vector<spell_type> spells, bool quiet)
         }
         shopping_list.spells_added_to_library(new_spells, quiet);
     }
+#ifdef MULTIPLAYER
+    if (!quiet)
+        mp_share_spells(spells);
+#endif
     return !new_spells.empty();
 }
 

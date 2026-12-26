@@ -7,6 +7,9 @@
 #include <unordered_map>
 
 #include "AppHdr.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 
 #include "mon-death.h"
 
@@ -273,6 +276,9 @@ static void _give_player_experience(int experience, killer_type killer,
         return;
 
     const unsigned int exp_gain = gain_exp(experience);
+#ifdef MULTIPLAYER
+    mp_share_exp(experience, xp_tracking);
+#endif
 
     kill_category kc =
             (killer == KILL_YOU || killer == KILL_YOU_MISSILE) ? KC_YOU :

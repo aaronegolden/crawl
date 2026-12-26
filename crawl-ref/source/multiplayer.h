@@ -73,6 +73,16 @@ bool mp_monster_can_act(const monster& mon);
 void mp_after_monster_moved(monster& mon);
 void mp_world_reacts();
 
+// Shared co-op progression
+void mp_share_exp(int experience, xp_tracking_type xp_tracking);
+void mp_share_gold(int new_gold);
+void mp_share_spells(const vector<spell_type>& spells);
+void mp_share_rune(rune_type rune);
+void mp_share_orb();
+void mp_share_item_id(object_class_type base_type, int sub_type);
+void mp_share_level_visited(const level_id& level);
+bool mp_party_has_orb();
+
 // Broadcast messaging
 void mp_broadcast_message(const string& msg, int exclude_pid = -1);
 

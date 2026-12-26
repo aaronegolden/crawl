@@ -4,6 +4,9 @@
 **/
 
 #include "AppHdr.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 
 #include "item-name.h"
 
@@ -2097,6 +2100,9 @@ bool identify_item_type(object_class_type basetype, int subtype)
         return false;
 
     you.type_ids[basetype][subtype] = true;
+#ifdef MULTIPLAYER
+    mp_share_item_id(basetype, subtype);
+#endif
     maybe_mark_set_known(basetype, subtype);
     request_autoinscribe();
 
