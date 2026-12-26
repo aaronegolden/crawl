@@ -763,6 +763,8 @@ class CrawlProcessHandler(CrawlProcessHandlerBase):
         self._process_hup_timeout = None
 
         self._fresh_watchers = set()
+        self.guest_handlers = set()
+        self.host_ended = False
 
     def start(self):
         self._purge_locks_and_start(True)
@@ -1044,9 +1046,16 @@ class CrawlProcessHandler(CrawlProcessHandlerBase):
 
     def _on_socket_close(self):
         self.conn = None
-        self.stop()
+        if not self.guest_handlers:
+            self.stop()
 
     def handle_process_end(self):
+        if self.host_ended:
+            remove_in_lobbys(self)
+        for guest in list(self.guest_handlers):
+            guest.stop()
+        self.guest_handlers.clear()
+
         if self.conn:
             self.conn.close_callback = None
             self.conn.close()
@@ -1191,6 +1200,19 @@ class CrawlProcessHandler(CrawlProcessHandlerBase):
                     self.exit_message = msgobj["message"]
                 else:
                     self.exit_message = None
+                if self.guest_handlers and self.exit_reason in ("dead", "won", "bailed out", "quit"):
+                    # Host character ended while guests are still playing!
+                    # Detach the host WebSocket back to the lobby while keeping
+                    # this authoritative Crawl process alive (and visible in lobby!)
+                    # so the host can re-roll or guests can keep playing.
+                    self.host_ended = True
+                    for r in list(self._receivers):
+                        if not r.watched_game:
+                            self.remove_watcher(r)
+                    if self.end_callback:
+                        cb = self.end_callback
+                        self.end_callback = None
+                        IOLoop.current().add_callback(cb)
             elif msgobj["msg"] == "milestone":
                 # milestone/whereis update: milestone fields are right in the
                 # message
@@ -1211,6 +1233,147 @@ class CrawlProcessHandler(CrawlProcessHandlerBase):
 
             self.handle_process_message(msg, not self.queue_messages)
 
+
+
+class GuestCrawlProcessHandler(CrawlProcessHandlerBase):
+    """Handles a guest player attached to a host's authoritative Crawl process."""
+    def __init__(self, host_process, username, logger):
+        super(GuestCrawlProcessHandler, self).__init__(
+            host_process.game_params, username, logger)
+        self.host_process = host_process
+        self.socketpath = None
+        self.conn = None
+        self.exit_reason = None
+        self.exit_message = None
+        self.exit_dump_url = None
+        self._fresh_watchers = set()
+        self._stopped = False
+        # Non-None sentinel so CrawlWebSocket.is_running() treats guest as active
+        self.process = True
+
+    def start(self):
+        if not self.host_process.conn or not self.host_process.conn.open:
+            raise RuntimeError("Host process socket is not open")
+
+        safe_user = re.sub(r"[^A-Za-z0-9_.-]", "_", self.username)
+        self.socketpath = "%s.guest.%s.%d.sock" % (
+            self.host_process.socketpath, safe_user, int(time.time() * 1000))
+        try:
+            os.unlink(self.socketpath)
+        except OSError as e:
+            if e.errno != errno.ENOENT:
+                raise
+
+        self.host_process.guest_handlers.add(self)
+        self.logger.info("Guest %s joining host %s via %s.",
+                         self.username, self.host_process.username, self.socketpath)
+
+        # Tell the host Crawl process to spawn a guest slot on self.socketpath
+        self.host_process.conn.send_message(json_encode({
+            "msg": "mp_join",
+            "username": self.username,
+            "socket": self.socketpath,
+        }))
+
+        self.conn = WebtilesSocketConnection(self.socketpath, self.logger)
+        self.conn.message_callback = self._on_socket_message
+        self.conn.close_callback = self._on_socket_close
+        self.conn.username = self.username
+        self.conn.connect(True)
+
+        # Immediately send game client assets if host already knows client_path
+        if self.client_path is not None:
+            self.send_client_to_all()
+
+    def handle_input(self, msg): # type: (str) -> None
+        obj = json_decode(msg)
+        if not self.conn or not self.conn.open:
+            return
+
+        if obj["msg"] == "input":
+            self.note_activity()
+            for x in obj.get("data", []):
+                self.conn.send_message(json_encode({
+                    "msg": "key",
+                    "keycode": int(x),
+                }))
+            text = obj.get("text", "")
+            if text:
+                for ch in text:
+                    self.conn.send_message(json_encode({
+                        "msg": "key",
+                        "keycode": ord(ch),
+                    }))
+        else:
+            self.note_activity()
+            self.conn.send_message(utf8(msg))
+
+    def _on_socket_message(self, msg): # type: (str) -> None
+        if msg.startswith("*"):
+            msg = msg[1:]
+            msgobj = json_decode(msg)
+            if msgobj["msg"] == "client_path":
+                if self.client_path is None:
+                    self.client_path = self.format_path(msgobj["path"])
+                    if "version" in msgobj:
+                        self.crawl_version = msgobj["version"]
+                    self.send_client_to_all()
+            elif msgobj["msg"] == "flush_messages":
+                self.queue_messages = True
+                self.flush_messages_to_all()
+            elif msgobj["msg"] == "dump":
+                morgue_url = self.game_params.templated("morgue_url", username=self.username)
+                if morgue_url:
+                    url = morgue_url + msgobj["filename"]
+                    if msgobj["type"] == "command":
+                        self.send_to_all("dump", url=url)
+                    else:
+                        self.exit_dump_url = url
+            elif msgobj["msg"] == "exit_reason":
+                self.exit_reason = msgobj["type"]
+                self.exit_message = msgobj.get("message")
+                if self.exit_reason and self.exit_reason != "unknown":
+                    IOLoop.current().add_callback(self.stop)
+        else:
+            self.note_activity()
+            self.handle_process_message(msg, not self.queue_messages)
+
+    def _on_socket_close(self):
+        self.conn = None
+        if not self.guest_handlers:
+            self.stop()
+
+    def stop(self, delay=False):
+        if self._stopped:
+            return
+        self._stopped = True
+        self.process = None
+        self.host_process.guest_handlers.discard(self)
+
+        disc_msg = json_encode({
+            "msg": "mp_disconnect",
+            "username": self.username,
+        })
+        if self.conn and self.conn.open:
+            try:
+                self.conn.send_message(disc_msg)
+            except Exception:
+                pass
+        if self.host_process.conn and self.host_process.conn.open:
+            try:
+                self.host_process.conn.send_message(disc_msg)
+            except Exception:
+                pass
+
+        if self.conn:
+            self.conn.close_callback = None
+            self.conn.close()
+            self.conn = None
+
+        self.handle_process_end()
+
+    def kill(self):
+        self.stop()
 
 
 class DGLLessCrawlProcessHandler(CrawlProcessHandler):

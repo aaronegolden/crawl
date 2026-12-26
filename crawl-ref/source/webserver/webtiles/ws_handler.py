@@ -327,6 +327,7 @@ class CrawlWebSocket(tornado.websocket.WebSocketHandler):
             "set_login_cookie": self.set_login_cookie,
             "forget_login_cookie": self.forget_login_cookie,
             "play": self.start_crawl,
+            "join": self.join_game,
             "pong": self.pong,
             "watch": self.watch,
             "chat_msg": self.post_chat_message,
@@ -781,6 +782,16 @@ class CrawlWebSocket(tornado.websocket.WebSocketHandler):
 
         from webtiles import process_handler
 
+        # If this user already has a live co-op game running where their host
+        # character died/escaped while teammates are still alive, re-roll into
+        # that ongoing dungeon instead of launching a second crawl process!
+        if self.username:
+            for proc in list(process_handler.processes.values()):
+                if (proc.username.lower() == self.username.lower()
+                        and getattr(proc, "host_ended", False)):
+                    self.join_game(self.username)
+                    return
+
         if config.get('dgl_mode'):
             self.process = process_handler.CrawlProcessHandler(
                             config.games[game_id], self.username, self.logger)
@@ -822,7 +833,7 @@ class CrawlWebSocket(tornado.websocket.WebSocketHandler):
 
     def _on_crawl_end(self):
         if self.process:
-            if config.get('dgl_mode'):
+            if config.get('dgl_mode') and not getattr(self.process, 'host_ended', False):
                 remove_in_lobbys(self.process)
 
             reason = self.process.exit_reason
@@ -1094,6 +1105,56 @@ class CrawlWebSocket(tornado.websocket.WebSocketHandler):
             if self.watched_game:
                 self.stop_watching()
             self.go_lobby()
+
+    def join_game(self, username):
+        if config.get('dgl_mode') and self.username is None:
+            if self.watched_game:
+                self.stop_watching()
+            self.send_message("login_required",
+                              game="Co-op game hosted by " + username)
+            return
+
+        if self.is_running():
+            self.process.stop()
+
+        if self.watched_game:
+            self.stop_watching()
+
+        if config.get('dgl_mode') and not self.update_db_info():
+            self.go_lobby()
+            return
+
+        from webtiles import process_handler
+        procs = [process for process in list(process_handler.processes.values())
+                 if process.username.lower() == username.lower()]
+        if not procs:
+            self.go_lobby(message="No active game found for " + username)
+            return
+
+        host_process = procs[0]
+        if (host_process.username.lower() == (self.username or "").lower()
+                and not getattr(host_process, "host_ended", False)):
+            self.go_lobby(message="You cannot join your own game as a guest.")
+            return
+
+        self.game_id = host_process.game_params.id
+        self.process = process_handler.GuestCrawlProcessHandler(
+            host_process, self.username or "guest", self.logger)
+        self.reset_idle_timeouts()
+        self.process.end_callback = self._on_crawl_end
+        self.process.add_watcher(self)
+        try:
+            self.process.start()
+        except Exception:
+            self.logger.warning("Exception joining multiplayer game!", exc_info=True)
+            self.process = None
+            self.go_lobby(message="Failed to join multiplayer game.")
+            return
+
+        self.send_message("game_started")
+        self.process.handle_notification(
+            self.username or "guest",
+            "Joined %s's co-op game! Create your character to spawn on D:1." % host_process.username)
 
     def post_chat_message(self, text):
         max_length = config.get('max_chat_length')

@@ -1183,6 +1183,7 @@ function (exports, $, key_conversion, chat, comm) {
         var username_entry = $(make_watch_link(data));
         username_entry.text(data.username);
         set("username", username_entry);
+        set("join_col", make_join_link(data));
         set("game_id", data.game_id);
         set("xl", data.xl);
         set("char", data.char);
@@ -1275,6 +1276,14 @@ function (exports, $, key_conversion, chat, comm) {
             return "<b></b>"; // don't linkify, watching disabled
         else
             return "<a href='#watch-" + data.username + "'></a>";
+    }
+
+    function make_join_link(data)
+    {
+        if (data.username.startsWith("[account hold]") ||
+            (current_user && current_user.toLowerCase() === data.username.toLowerCase()))
+            return "";
+        return "<a href='#join-" + data.username + "'>Join</a>";
     }
 
     function format_duration(seconds)
@@ -1407,11 +1416,19 @@ function (exports, $, key_conversion, chat, comm) {
 
         var watch = location.hash.match(/^#watch-(.+)/i);
         var play = location.hash.match(/^#play-(.+)/i);
+        var join = location.hash.match(/^#join-(.+)/i);
         if (watch)
         {
             var watch_user = watch[1];
             send_message("watch", {
                 username: watch_user
+            });
+        }
+        else if (join)
+        {
+            var host_user = join[1];
+            send_message("join", {
+                username: host_user
             });
         }
         else if (play)
