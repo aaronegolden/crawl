@@ -9,6 +9,9 @@
 #include "misc.h"
 #include "mon-info.h"
 #include "mon-util.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "mutant-beast.h"
 #include "options.h"
 #include "tile-flags.h"
@@ -93,6 +96,7 @@ public:
 
 protected:
     dolls_data m_doll;
+    bool m_is_mp_player = false;
 };
 
 class mcache_demon : public mcache_entry
@@ -1570,6 +1574,16 @@ bool mcache_draco::valid(const monster_info& mon)
 mcache_ghost::mcache_ghost(const monster_info& mon)
 {
     ASSERT(mcache_ghost::valid(mon));
+    m_is_mp_player = (mon.type == MONS_PLAYER_ILLUSION && mon.is(MB_NAME_REPLACE));
+
+#ifdef MULTIPLAYER
+    if (mon.props.exists(MP_PLAYER_ID_KEY))
+    {
+        m_is_mp_player = true;
+        if (mp_get_player_doll(mon.props[MP_PLAYER_ID_KEY].get_int(), m_doll))
+            return;
+    }
+#endif
 
     uint32_t data[] =
     {
@@ -1732,7 +1746,7 @@ bool mcache_ghost::valid(const monster_info& mon)
 
 bool mcache_ghost::transparent() const
 {
-    return true;
+    return !m_is_mp_player;
 }
 
 /////////////////////////////////////////////////////////////////////////////

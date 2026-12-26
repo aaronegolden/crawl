@@ -11,6 +11,9 @@
 #include <stdint.h>
 
 #include "AppHdr.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 
 #include "files.h"
 
@@ -1198,6 +1201,10 @@ static void _clear_env_map()
 
 static void _grab_follower(monster* fol)
 {
+#ifdef MULTIPLAYER
+    if (mp_is_player_avatar(*fol))
+        return;
+#endif
     level_id dest = level_id::current();
 
     dprf("%s is following to %s.", fol->name(DESC_THE, true).c_str(),
@@ -1241,6 +1248,13 @@ static void _grab_followers_and_expire_summons()
         monster* fol = monster_at(*ri);
         if (fol == nullptr)
             continue;
+#ifdef MULTIPLAYER
+        if (mp_is_player_avatar(*fol))
+        {
+            fol->flags &= ~MF_TAKING_STAIRS;
+            continue;
+        }
+#endif
 
         // Hostile monsters can only follow while adjacent and incapacitated
         // monsters cannot follow at all. (We already checked this when flagging

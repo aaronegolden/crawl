@@ -37,6 +37,9 @@
 #include "mon-info-flag-name.h"
 #include "mon-tentacle.h"
 #include "mon-util.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "nearby-danger.h"
 #include "options.h"
 #include "religion.h"
@@ -783,6 +786,10 @@ monster_info::monster_info(const monster* m, int milev)
         props[KNOWN_MAX_HP_KEY] = (int)ghost.max_hp;
         if (m->props.exists(MIRRORED_GHOST_KEY))
             props[MIRRORED_GHOST_KEY] = m->props[MIRRORED_GHOST_KEY];
+#ifdef MULTIPLAYER
+        if (m->props.exists(MP_PLAYER_ID_KEY))
+            props[MP_PLAYER_ID_KEY] = m->props[MP_PLAYER_ID_KEY];
+#endif
     }
     // Otherwise the description lies wildly about the average hp of melee pan
     // lords, and an average player will have no idea how durable their canine
@@ -1137,7 +1144,10 @@ string monster_info::_core_name() const
             s = apostrophise(mname) + " ghost";
             break;
         case MONS_PLAYER_ILLUSION:
-            s = apostrophise(mname) + " illusion";
+            if (is(MB_NAME_REPLACE))
+                s = mname;
+            else
+                s = apostrophise(mname) + " illusion";
             break;
         case MONS_PANDEMONIUM_LORD:
             s = mname;

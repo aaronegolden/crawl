@@ -43,6 +43,9 @@
 #include "mapmark.h"
 #include "message.h"
 #include "misc.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "mgen-data.h"
 #include "mon-abil.h"
 #include "mon-behv.h"

@@ -23,6 +23,9 @@
 #include "mon-death.h" //monster_die
 #include "mon-place.h"
 #include "mpr.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "religion.h"
 #include "tag-version.h"
 #include "terrain.h"
@@ -444,6 +447,10 @@ static bool _mons_can_follow_player_from(const monster &mons,
                                          const coord_def from,
                                          bool within_level = false)
 {
+#ifdef MULTIPLAYER
+    if (mp_is_player_avatar(mons))
+        return false;
+#endif
     if (!mons.alive()
         || mons.speed_increment < 50
         || mons.incapacitated()
