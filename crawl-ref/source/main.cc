@@ -1244,7 +1244,11 @@ static void _input()
         {
             if (you.berserk())
                 _do_berserk_no_combat_penalty();
+#ifdef MULTIPLAYER
+            mp_world_reacts();
+#else
             world_reacts();
+#endif
         }
 
 #ifdef USE_TILE_WEB
@@ -1375,7 +1379,11 @@ static void _input()
 
         handle_channelled_spell();
 
+#ifdef MULTIPLAYER
+        mp_world_reacts();
+#else
         world_reacts();
+#endif
     }
     else
     {

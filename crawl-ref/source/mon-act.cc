@@ -4,6 +4,9 @@
 **/
 
 #include "AppHdr.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 
 #include "mon-act.h"
 
@@ -73,6 +76,7 @@
 #include "timed-effects.h"
 #include "transform.h"
 #include "traps.h"
+#include "unwind.h"
 #include "viewchar.h"
 #include "view.h"
 #include "xom.h"
@@ -2855,8 +2859,21 @@ void print_mons_left_view_messages()
  */
 void handle_monsters(bool with_noise)
 {
+#ifdef MULTIPLAYER
+    // Ensure monster_queue never retains stale monster* pointers if a player
+    // dies and throws game_ended_condition out of handle_monsters().
+    struct _mq_cleanup {
+        ~_mq_cleanup() { while (!monster_queue.empty()) monster_queue.pop(); }
+    } mq_cleanup;
+#endif
     for (monster_iterator mi; mi; ++mi)
     {
+#ifdef MULTIPLAYER
+        const int mp_dt = mp_monster_allowed_aut(**mi, you.time_taken);
+        if (mp_dt <= 0)
+            continue;
+        unwind_var<int> mp_mon_dt(you.time_taken, mp_dt);
+#endif
         _pre_monster_move(**mi);
         if (!invalid_monster(*mi) && mi->alive() && mi->has_action_energy())
             monster_queue.emplace(*mi, mi->speed_increment);
@@ -2880,6 +2897,11 @@ void handle_monsters(bool with_noise)
         if (invalid_monster(mon) || !mon->alive() || !mon->has_action_energy())
             continue;
 
+#ifdef MULTIPLAYER
+        if (!mp_monster_can_act(*mon))
+            continue;
+#endif
+
         _update_monster_attitude(mon);
 
         // Only move the monster if nothing else has played with its energy
@@ -2890,6 +2912,9 @@ void handle_monsters(bool with_noise)
         {
             handle_monster_move(mon);
             _post_monster_move(mon);
+#ifdef MULTIPLAYER
+            mp_after_monster_moved(*mon);
+#endif
             fire_final_effects();
         }
 
