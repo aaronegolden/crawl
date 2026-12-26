@@ -4,6 +4,9 @@
 **/
 
 #include "AppHdr.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 
 #include "items.h"
 
@@ -1924,6 +1927,9 @@ static void _get_rune(const item_def& it, bool quiet)
 {
     if (!you.runes[it.sub_type])
         you.runes.set(it.sub_type);
+#ifdef MULTIPLAYER
+    mp_share_rune(static_cast<rune_type>(it.sub_type));
+#endif
 
     if (!quiet)
     {
@@ -2022,6 +2028,9 @@ static void _get_orb()
 
     start_orb_run(CHAPTER_ESCAPING, "Now all you have to do is get back out "
                                     "of the dungeon!");
+#ifdef MULTIPLAYER
+    mp_share_orb();
+#endif
 
 #if TAG_MAJOR_VERSION == 34
     if (you.species == SP_METEORAN)

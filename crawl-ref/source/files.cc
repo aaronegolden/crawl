@@ -1592,6 +1592,9 @@ void player::set_level_visited(const level_id &level)
 {
     auto &visited = props[VISITED_LEVELS_KEY].get_table();
     visited[level.describe()] = true;
+#ifdef MULTIPLAYER
+    mp_share_level_visited(level);
+#endif
 }
 
 /**
