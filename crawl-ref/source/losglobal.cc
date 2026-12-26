@@ -15,7 +15,44 @@ static const int o_half_x = 0;
 static const int o_half_y = LOS_MAX_RANGE;
 typedef halflos_t globallos_t[GXM][GYM];
 
+#ifdef MULTIPLAYER
+struct mp_globallos_ctx
+{
+    globallos_t data;
+    mp_globallos_ctx() { memset(data, 0, sizeof(data)); }
+};
+
+static mp_globallos_ctx _default_globallos;
+static mp_globallos_ctx* _cur_globallos = &_default_globallos;
+#define globallos (_cur_globallos->data)
+
+mp_globallos_ctx* mp_create_globallos()
+{
+    return new mp_globallos_ctx();
+}
+
+void mp_destroy_globallos(mp_globallos_ctx* ctx)
+{
+    if (ctx && ctx != &_default_globallos)
+    {
+        if (_cur_globallos == ctx)
+            _cur_globallos = &_default_globallos;
+        delete ctx;
+    }
+}
+
+void mp_set_globallos(mp_globallos_ctx* ctx)
+{
+    _cur_globallos = ctx ? ctx : &_default_globallos;
+}
+
+mp_globallos_ctx* mp_get_globallos()
+{
+    return _cur_globallos;
+}
+#else
 static globallos_t globallos;
+#endif
 
 static losfield_t* _lookup_globallos(const coord_def& p, const coord_def& q)
 {

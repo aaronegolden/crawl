@@ -88,17 +88,36 @@ static unsigned int get_milliseconds()
 TilesFramework tiles;
 
 TilesFramework::TilesFramework() :
+      m_await_connection(false),
+      m_sock(-1),
+      m_max_msg_size(2048),
       m_controlled_from_web(false),
+      m_need_flush(false),
       _send_lock(false),
+      m_ui_state(UI_INIT),
       m_last_ui_state(UI_INIT),
+      m_last_tick_redraw(0),
+      m_need_redraw(false),
+      m_layout_reset(false),
       m_view_loaded(false),
+      m_player_on_level(false),
       m_current_view(coord_def(GXM, GYM)),
       m_next_view(coord_def(GXM, GYM)),
       m_next_view_tl(0, 0),
       m_next_view_br(-1, -1),
+      m_current_map_knowledge(new FixedArray<map_cell, GXM, GYM>()),
       m_need_full_map(true),
+      m_text_cursor(false),
+      m_last_text_cursor(false),
+      m_has_overlays(false),
       m_text_menu("menu_txt"),
-      m_print_fg(15)
+      m_cursor_region(GOTO_CRT),
+      m_print_area(nullptr),
+      m_print_x(0),
+      m_print_y(0),
+      m_print_fg(15),
+      m_print_bg(0),
+      m_mcache_ref_done(false)
 {
     screen_cell_t default_cell;
     default_cell.tile.bg = TILE_FLAG_UNSEEN;
@@ -2014,7 +2033,7 @@ void TilesFramework::_send_map(bool spectator_only)
             const screen_cell_t& sc = force_full ? default_cell
                 : m_current_view(gc);
             const map_cell& mc = force_full ? default_map_cell
-                : m_current_map_knowledge(gc);
+                : (*m_current_map_knowledge)(gc);
             _send_cell(gc,
                        sc,
                        m_next_view(gc),
@@ -2044,7 +2063,7 @@ void TilesFramework::_send_map(bool spectator_only)
     if (m_mcache_ref_done)
         _mcache_ref(false);
 
-    m_current_map_knowledge = env.map_knowledge;
+    *m_current_map_knowledge = env.map_knowledge;
     m_current_view = m_next_view;
 
     _mcache_ref(true);
@@ -2069,14 +2088,14 @@ void TilesFramework::_send_monster(const coord_def &gc, const monster_info* m,
     auto it = m_monster_locs.find(m->client_id);
     if (m->client_id == 0 || it == m_monster_locs.end())
     {
-        last = m_current_map_knowledge(gc).monsterinfo();
+        last = (*m_current_map_knowledge)(gc).monsterinfo();
 
         if (last && last->client_id != m->client_id)
             json_treat_as_nonempty(); // Force sending at least the id
     }
     else
     {
-        last = m_current_map_knowledge(it->second).monsterinfo();
+        last = (*m_current_map_knowledge)(it->second).monsterinfo();
 
         if (it->second != gc)
             json_treat_as_nonempty(); // As above
@@ -2713,6 +2732,72 @@ void TilesFramework::json_write_string(const string& name, const string& value)
 
     json_write_string(value);
 }
+
+#ifdef MULTIPLAYER
+void TilesFramework::swap_with(TilesFramework &other)
+{
+    if (this == &other)
+        return;
+    const bool this_print_is_menu = (m_print_area == &m_text_menu);
+    const bool other_print_is_menu = (other.m_print_area == &other.m_text_menu);
+
+    std::swap(m_sock_name, other.m_sock_name);
+    std::swap(m_await_connection, other.m_await_connection);
+    std::swap(m_wakeup_fd, other.m_wakeup_fd);
+    std::swap(m_sock, other.m_sock);
+    std::swap(m_max_msg_size, other.m_max_msg_size);
+    std::swap(m_msg_buf, other.m_msg_buf);
+    std::swap(m_dest_addrs, other.m_dest_addrs);
+    std::swap(m_controlled_from_web, other.m_controlled_from_web);
+    std::swap(m_need_flush, other.m_need_flush);
+    std::swap(_send_lock, other._send_lock);
+    std::swap(m_json_stack, other.m_json_stack);
+    std::swap(m_menu_stack, other.m_menu_stack);
+    std::swap(m_ui_state, other.m_ui_state);
+    std::swap(m_last_ui_state, other.m_last_ui_state);
+    std::swap(m_ui_cutoff_stack, other.m_ui_cutoff_stack);
+    std::swap(m_last_tick_redraw, other.m_last_tick_redraw);
+    std::swap(m_need_redraw, other.m_need_redraw);
+    std::swap(m_layout_reset, other.m_layout_reset);
+    std::swap(m_origin, other.m_origin);
+    std::swap(m_view_loaded, other.m_view_loaded);
+    std::swap(m_player_on_level, other.m_player_on_level);
+    std::swap(m_current_view, other.m_current_view);
+    std::swap(m_current_gc, other.m_current_gc);
+    std::swap(m_next_view, other.m_next_view);
+    std::swap(m_next_gc, other.m_next_gc);
+    std::swap(m_next_view_tl, other.m_next_view_tl);
+    std::swap(m_next_view_br, other.m_next_view_br);
+    std::swap(m_dirty_cells, other.m_dirty_cells);
+    std::swap(m_cells_needing_redraw, other.m_cells_needing_redraw);
+    std::swap(m_current_map_knowledge, other.m_current_map_knowledge);
+    std::swap(m_monster_locs, other.m_monster_locs);
+    std::swap(m_need_full_map, other.m_need_full_map);
+    for (int i = 0; i < CURSOR_MAX; ++i)
+        std::swap(m_cursor[i], other.m_cursor[i]);
+    std::swap(m_last_clicked_grid, other.m_last_clicked_grid);
+    std::swap(m_text_cursor, other.m_text_cursor);
+    std::swap(m_last_text_cursor, other.m_last_text_cursor);
+    std::swap(m_has_overlays, other.m_has_overlays);
+    m_text_menu.swap_with(other.m_text_menu);
+    std::swap(m_cursor_region, other.m_cursor_region);
+    std::swap(m_print_area, other.m_print_area);
+    std::swap(m_print_x, other.m_print_x);
+    std::swap(m_print_y, other.m_print_y);
+    std::swap(m_print_fg, other.m_print_fg);
+    std::swap(m_print_bg, other.m_print_bg);
+    std::swap(last_player_doll, other.last_player_doll);
+    std::swap(m_current_player_info, other.m_current_player_info);
+    std::swap(invis_mon_desc, other.invis_mon_desc);
+    std::swap(m_pending_text_input, other.m_pending_text_input);
+    std::swap(m_mcache_ref_done, other.m_mcache_ref_done);
+
+    if (other_print_is_menu)
+        m_print_area = &m_text_menu;
+    if (this_print_is_menu)
+        other.m_print_area = &other.m_text_menu;
+}
+#endif
 
 bool is_tiles()
 {

@@ -229,8 +229,13 @@ OuterMenu::OuterMenu(bool can_shrink, int width, int height)
 }
 
 #ifdef USE_TILE_WEB
+#ifdef MULTIPLAYER
+static thread_local bool from_client {false};
+static thread_local unordered_map<string, OuterMenu*> open_menus;
+#else
 static bool from_client {false};
 static unordered_map<string, OuterMenu*> open_menus;
+#endif
 
 OuterMenu::~OuterMenu()
 {

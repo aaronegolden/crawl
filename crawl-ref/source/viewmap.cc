@@ -1031,7 +1031,11 @@ private:
 #endif
 };
 
+#ifdef MULTIPLAYER
+static thread_local shared_ptr<UIMapView> map_view = nullptr;
+#else
 static shared_ptr<UIMapView> map_view = nullptr;
+#endif
 
 // show_map() now centers the known map along x or y. This prevents
 // the player from getting "artificial" location clues by using the

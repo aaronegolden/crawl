@@ -2835,13 +2835,21 @@ namespace quiver
         size_t first_spell;
         size_t first_abil;
         enum Focus { INIT, NONE, ITEM, SPELL, ABIL };
+#ifdef MULTIPLAYER
+        static thread_local Focus focus_mode;
+#else
         static Focus focus_mode;
+#endif
         vector<shared_ptr<quiver::action>> actions;
         string more_message;
         friend void quiver::reset_state();
     };
 
+#ifdef MULTIPLAYER
+    thread_local ActionSelectMenu::Focus ActionSelectMenu::focus_mode = ActionSelectMenu::Focus::INIT;
+#else
     ActionSelectMenu::Focus ActionSelectMenu::focus_mode = ActionSelectMenu::Focus::INIT;
+#endif
 
     void reset_state()
     {

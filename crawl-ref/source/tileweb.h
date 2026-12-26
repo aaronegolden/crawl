@@ -232,6 +232,12 @@ public:
 
     void invalidate_item(int index);
 
+#ifdef MULTIPLAYER
+    void swap_with(TilesFramework &other);
+    int get_socket_fd() const { return m_sock; }
+    int m_wakeup_fd = -1;
+#endif
+
 protected:
     int m_sock;
     int m_max_msg_size;
@@ -296,7 +302,7 @@ protected:
     bool is_dirty(const coord_def& gc);
     bool cell_needs_redraw(const coord_def& gc);
 
-    FixedArray<map_cell, GXM, GYM> m_current_map_knowledge;
+    unique_ptr<FixedArray<map_cell, GXM, GYM>> m_current_map_knowledge;
     map<uint32_t, coord_def> m_monster_locs;
     bool m_need_full_map;
 

@@ -307,7 +307,11 @@ private:
     mouse_mode m_previous_mode;
     // Whether to notify webtiles of this change.
     bool m_notify;
+#ifdef MULTIPLAYER
+    static thread_local mouse_mode ms_current_mode;
+#else
     static mouse_mode ms_current_mode;
+#endif
 };
 
 void handle_hangup(int);

@@ -37,8 +37,13 @@
 
 using namespace ui;
 
+#ifdef MULTIPLAYER
+thread_local menu_letter2 SkillMenuEntry::m_letter;
+thread_local SkillMenu skm;
+#else
 menu_letter2 SkillMenuEntry::m_letter;
 SkillMenu skm;
+#endif
 
 static string _format_skill_target(int target);
 

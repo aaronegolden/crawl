@@ -1166,7 +1166,11 @@ void fontbuf_line_reader::cursorto(int newcpos)
 /////////////////////////////////////////////////////////////////////////////
 // Of mice and other mice.
 
+#ifdef MULTIPLAYER
+static thread_local queue<c_mouse_event> mouse_events;
+#else
 static queue<c_mouse_event> mouse_events;
+#endif
 
 c_mouse_event get_mouse_event()
 {

@@ -65,7 +65,11 @@ bool key_exits_popup(int keyin, bool extended)
 }
 
 
+#ifdef MULTIPLAYER
+static thread_local struct UIRoot
+#else
 static struct UIRoot
+#endif
 {
 public:
     void push_child(shared_ptr<Widget> child, KeymapContext km);
@@ -174,9 +178,15 @@ protected:
     vector<LayoutInfo> saved_layout_info;
 } ui_root;
 
+#ifdef MULTIPLAYER
+static thread_local ScissorStack scissor_stack;
+
+thread_local struct Widget::slots Widget::slots = {};
+#else
 static ScissorStack scissor_stack;
 
 struct Widget::slots Widget::slots = {};
+#endif
 
 Event::Event(Event::Type _type) : m_type(_type)
 {
@@ -2723,7 +2733,11 @@ void UIRoot::focus_prev()
     set_focused_widget(*it);
 }
 
+#ifdef MULTIPLAYER
+static thread_local function<bool(const wm_event&)> event_filter;
+#else
 static function<bool(const wm_event&)> event_filter;
+#endif
 
 #ifdef USE_TILE_LOCAL
 void UIRoot::update_hover_path()
@@ -3523,8 +3537,13 @@ formatted_string progress_popup::get_progress_string(unsigned int len)
 
 void set_focused_widget(Widget* w)
 {
+#ifdef MULTIPLAYER
+    static thread_local bool sent_focusout;
+    static thread_local Widget* new_focus;
+#else
     static bool sent_focusout;
     static Widget* new_focus;
+#endif
 
     const auto top = top_layout();
 

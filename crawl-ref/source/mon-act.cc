@@ -2757,9 +2757,15 @@ static void _post_monster_move(monster* mons)
         monster_die(*mons, KILL_NON_ACTOR, NON_MONSTER);
 }
 
+#ifdef MULTIPLAYER
+static thread_local priority_queue<pair<monster *, int>,
+               vector<pair<monster *, int> >,
+               MonsterActionQueueCompare> monster_queue;
+#else
 priority_queue<pair<monster *, int>,
                vector<pair<monster *, int> >,
                MonsterActionQueueCompare> monster_queue;
+#endif
 
 // Inserts a monster into the monster queue (needed to ensure that any monsters
 // given energy or an action by a effect can actually make use of that energy
@@ -2800,7 +2806,11 @@ static void _update_monster_attitude(monster *mon)
         mon->base_attitude = ATT_HOSTILE;
 }
 
+#ifdef MULTIPLAYER
+static thread_local vector<monster *> just_seen_queue;
+#else
 vector<monster *> just_seen_queue;
+#endif
 
 void mons_set_just_seen(monster *mon)
 {
