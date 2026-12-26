@@ -820,6 +820,57 @@ wint_t TilesFramework::await_input(bool(*has_console_input)())
     }
 }
 
+#ifdef MULTIPLAYER
+bool TilesFramework::mp_wait_for_control_or_wakeup()
+{
+    const int sock = m_sock;
+    const int wakeup_fd = mp_get_wakeup_fd();
+    if (sock < 0 && wakeup_fd < 0)
+        return false;
+
+    fd_set fds;
+    FD_ZERO(&fds);
+    int maxfd = -1;
+    if (sock >= 0)
+    {
+        FD_SET(sock, &fds);
+        maxfd = max(maxfd, sock);
+    }
+    if (wakeup_fd >= 0)
+    {
+        FD_SET(wakeup_fd, &fds);
+        maxfd = max(maxfd, wakeup_fd);
+    }
+
+    tiles.flush_messages();
+
+    sigset_t signals_to_wait_for;
+    sigemptyset(&signals_to_wait_for);
+    sigaddset(&signals_to_wait_for, SIGWINCH);
+    sigaddset(&signals_to_wait_for, SIGHUP);
+    sigaddset(&signals_to_wait_for, SIGQUIT);
+    sigaddset(&signals_to_wait_for, SIGINT);
+
+    int result;
+    {
+        save_signal_mask saved_sig_mask;
+        pthread_sigmask(SIG_BLOCK, &signals_to_wait_for, nullptr);
+        mp_release_lock_for_io();
+        result = pselect(maxfd + 1, &fds, nullptr, nullptr, nullptr,
+                         &saved_sig_mask.old);
+        mp_reacquire_lock_after_io();
+    }
+
+    if (result == -1 && errno == EINTR)
+        return true;
+    if (result < 0)
+        return false;
+    if (sock >= 0 && FD_ISSET(sock, &fds))
+        _receive_control_message();
+    return true;
+}
+#endif
+
 void TilesFramework::dump()
 {
     fprintf(stderr, "Webtiles message buffer: %s\n", m_msg_buf.c_str());

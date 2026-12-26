@@ -183,6 +183,11 @@ public:
        will be returned and it still has to be read from stdin.
      */
     wint_t await_input(bool(*has_console_input)());
+#ifdef MULTIPLAYER
+    // Used by host thread after host character ends while guests are still playing.
+    // Returns false if the host control socket closed.
+    bool mp_wait_for_control_or_wakeup();
+#endif
 
     void check_for_control_messages();
 

@@ -4,6 +4,9 @@
 **/
 
 #include "AppHdr.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 
 #include "ouch.h"
 
@@ -1692,7 +1695,15 @@ void player_die(kill_method_type death_type, mid_t source, int dam,
         return;
     }
 
-    // Prevent bogus notes.
+#ifdef MULTIPLAYER
+    mp_notify_player_died(death_type,
+                          death_source_name ? string(death_source_name) : "");
+#endif
+
+    // Prevent bogus notes (do not globally disable notes when a guest ends).
+#ifdef MULTIPLAYER
+    if (!mp_is_guest_thread() && !mp_has_other_living_players())
+#endif
     activate_notes(false);
     _print_endgame_messages(se);
     end_game(se);

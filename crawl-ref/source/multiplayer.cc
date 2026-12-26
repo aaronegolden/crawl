@@ -713,6 +713,11 @@ static void _clear_player_monster_credits(MPActiveLevel& lvl, int /*pid*/)
     lvl.monster_aut_rem.clear();
 }
 
+static string _guest_save_prefix(const string& username)
+{
+    return "mp_g_" + lowercase_string(username) + "_";
+}
+
 } // namespace
 
 // =========================================================================
@@ -1191,6 +1196,15 @@ void mp_after_load_level(const level_id& new_level, dungeon_feature_type stair_t
     }
 
     _wake_players(lvl.players_present, true, me.id);
+
+    if (mp_is_guest_thread() && me.alive && !me.escaped)
+        mp_save_this_guest(true);
+}
+
+void mp_clear_guest_save_ptr()
+{
+    if (mp_is_guest_thread())
+        you.save = nullptr;
 }
 
 void mp_purge_stale_avatars()
@@ -1205,6 +1219,191 @@ void mp_purge_stale_avatars()
             if (in_bounds(m.pos()) && env.mgrid(m.pos()) == m.mindex())
                 env.mgrid(m.pos()) = NON_MONSTER;
             m.reset();
+        }
+    }
+}
+
+void mp_save_this_guest(bool commit)
+{
+    if (!g_mp_initialized || !mp_is_guest_thread() || !g_shared_save || g_mp_shutting_down)
+        return;
+    MPPlayer& me = *g_players[tl_my_pid];
+    if (!me.in_dungeon || !me.alive || me.escaped)
+        return;
+
+    mp_save_guest_to_package(g_shared_save, _guest_save_prefix(me.username));
+    if (commit)
+        g_shared_save->commit();
+}
+
+void mp_save_all_guests_and_levels()
+{
+    if (!g_mp_initialized || !g_shared_save)
+        return;
+
+    const int orig_pid = g_active_pid;
+
+    // 1. Save all living guest characters into g_shared_save
+    for (size_t i = 1; i < g_players.size(); ++i)
+    {
+        MPPlayer& p = *g_players[i];
+        if (!p.in_dungeon || !p.alive || p.escaped || !p.p_you)
+            continue;
+        MPContextGuard ctx(p.id);
+        mp_save_guest_to_package(g_shared_save, _guest_save_prefix(p.username));
+    }
+
+    // 2. Save any active levels other than the host's current level
+    const level_id host_lvl = g_players[0]->current_level;
+    for (auto& kv : g_levels)
+    {
+        if (kv.first == host_lvl || kv.second->players_present.empty())
+            continue;
+        int owner_pid = *kv.second->players_present.begin();
+        MPContextGuard ctx(owner_pid);
+        unwind_var<package*> save_guard(you.save, g_shared_save);
+        unwind_bool need_save_guard(crawl_state.need_save, true);
+        save_level(kv.first);
+    }
+
+    if (g_active_pid != orig_pid)
+        _mp_switch_to(orig_pid);
+}
+
+void mp_on_save_closed()
+{
+    g_shared_save = nullptr;
+    for (auto& p : g_players)
+        if (!p->is_host && p->p_you)
+            p->p_you->save = nullptr;
+}
+
+bool mp_has_other_living_players()
+{
+    if (!g_mp_initialized)
+        return false;
+    for (auto& p : g_players)
+    {
+        if (p->id == tl_my_pid)
+            continue;
+        if (p->alive && !p->escaped && (p->connected || p->in_dungeon))
+            return true;
+    }
+    return false;
+}
+
+static bool _mp_has_connected_living_guests()
+{
+    for (size_t i = 1; i < g_players.size(); ++i)
+    {
+        const MPPlayer& p = *g_players[i];
+        if (p.alive && !p.escaped && (p.connected || p.in_dungeon))
+            return true;
+    }
+    return false;
+}
+
+void mp_host_wait_for_guests()
+{
+    if (!g_mp_initialized || mp_is_guest_thread())
+        return;
+
+    MPPlayer& host = *g_players[0];
+
+    // Clean up host's floor membership (saving floor if host was last on it)
+    if (host.in_dungeon)
+    {
+        auto lit = g_levels.find(host.current_level);
+        if (lit != g_levels.end())
+        {
+            MPActiveLevel& lvl = *lit->second;
+            const bool was_last = (lvl.players_present.size() == 1
+                                   && lvl.players_present.count(0) == 1);
+            if (was_last && g_shared_save)
+            {
+                unwind_var<package*> save_guard(you.save, g_shared_save);
+                unwind_bool need_save_guard(crawl_state.need_save, true);
+                save_level(host.current_level);
+            }
+            if (lvl.view_owner_pid == 0)
+            {
+                _get_level_view(host, host.current_level)
+                    .swap_out(*lvl.lvl_env);
+                lvl.view_owner_pid = -1;
+            }
+            lvl.players_present.erase(0);
+            _clear_player_monster_credits(lvl, 0);
+            _remove_avatar_from_env(*lvl.lvl_env, 0);
+            if (lvl.players_present.empty())
+                g_levels.erase(lit);
+            else
+                _wake_players(lvl.players_present, true, 0);
+        }
+        if (g_shared_save)
+            g_shared_save->commit();
+        host.in_dungeon = false;
+    }
+    host.connected = false;
+    real_env = host.scratch_env.get();
+    real_tile_env = host.scratch_tile_env.get();
+    real_dungeon_events = host.scratch_dungeon_events.get();
+    mp_set_globallos(host.scratch_globallos);
+
+    tiles.flush_messages();
+
+    // Keep the authoritative Crawl process running while guests keep playing!
+    while (!g_mp_shutting_down && _mp_has_connected_living_guests())
+    {
+        _drain_wakeup(host);
+        if (!tiles.mp_wait_for_control_or_wakeup())
+            break;
+    }
+
+    mp_shutdown();
+
+    if (g_shared_save)
+    {
+        // Promote a surviving saved character to become the primary savefile
+        // host for the next session! Prefer a re-rolled character belonging
+        // to the original host username; otherwise promote the first living guest.
+        int promoted_pid = -1;
+        for (size_t i = 1; i < g_players.size(); ++i)
+        {
+            const MPPlayer& p = *g_players[i];
+            if (!p.alive || p.escaped || !p.p_you)
+                continue;
+            if (promoted_pid == -1 || p.username == host.username)
+                promoted_pid = (int)i;
+        }
+
+        package* pkg = g_shared_save;
+        string rename_from;
+        string rename_to;
+
+        if (promoted_pid >= 0)
+        {
+            MPPlayer& promoted = *g_players[promoted_pid];
+            {
+                MPContextGuard ctx(promoted_pid);
+                mp_promote_current_player_to_primary_save(
+                    pkg, _guest_save_prefix(promoted.username));
+            }
+            if (promoted.username != host.username)
+            {
+                rename_from = get_savedir_filename(host.username);
+                rename_to = get_savedir_filename(promoted.username);
+            }
+            mp_on_save_closed();
+            delete pkg;
+            if (!rename_from.empty() && !rename_to.empty())
+                rename(rename_from.c_str(), rename_to.c_str());
+        }
+        else
+        {
+            // Whole party died or escaped -> permadeath, remove savefile!
+            mp_on_save_closed();
+            pkg->unlink();
+            delete pkg;
         }
     }
 }
@@ -1496,6 +1695,9 @@ void mp_world_reacts()
     world_reacts();
 
     MPPlayer& me = *g_players[tl_my_pid];
+    if (mp_is_guest_thread() && me.alive && !me.escaped && (you.num_turns % 5 == 0))
+        mp_save_this_guest(true);
+
     auto lit = g_levels.find(me.current_level);
     if (lit != g_levels.end())
     {
@@ -1717,6 +1919,76 @@ bool mp_monster_should_goldify(const monster& mons)
         return false;
     return killer.p_you->religion == GOD_GOZAG
            && !killer.p_you->penance[GOD_GOZAG];
+}
+
+void mp_notify_player_died(kill_method_type kill_type, const string& killer_name)
+{
+    if (!g_mp_initialized)
+        return;
+
+    MPPlayer& me = *g_players[tl_my_pid];
+    if (kill_type == KILLED_BY_WINNING)
+    {
+        me.escaped = true;
+        if (!me.is_host && g_shared_save)
+        {
+            mp_delete_guest_from_package(g_shared_save, _guest_save_prefix(me.username));
+            g_shared_save->commit();
+        }
+        int still_inside = 0;
+        for (auto& p : g_players)
+            if (p->in_dungeon && p->alive && !p->escaped && p->id != me.id)
+                still_inside++;
+
+        if (still_inside > 0)
+        {
+            mp_broadcast_message(make_stringf("<yellow>%s escaped the dungeon with the Orb! (%d teammate(s) still escaping!)</yellow>",
+                                              mp_current_player_name().c_str(), still_inside),
+                                 me.id);
+        }
+        else
+        {
+            mp_broadcast_message("<yellow>Victory! Everyone in the party has escaped with the Orb of Zot!</yellow>",
+                                 me.id);
+        }
+    }
+    else if (kill_type == KILLED_BY_LEAVING)
+    {
+        me.escaped = true;
+        if (!me.is_host && g_shared_save)
+        {
+            mp_delete_guest_from_package(g_shared_save, _guest_save_prefix(me.username));
+            g_shared_save->commit();
+        }
+        mp_broadcast_message(make_stringf("<yellow>%s left the dungeon early.</yellow>",
+                                          mp_current_player_name().c_str()),
+                             me.id);
+    }
+    else
+    {
+        me.alive = false;
+        if (!me.is_host && g_shared_save)
+        {
+            mp_delete_guest_from_package(g_shared_save, _guest_save_prefix(me.username));
+            g_shared_save->commit();
+        }
+        mp_broadcast_message(make_stringf("<lightred>%s has died%s!</lightred>",
+                                          mp_current_player_name().c_str(),
+                                          killer_name.empty() ? "" : (" (" + killer_name + ")").c_str()),
+                             me.id);
+    }
+
+    auto lit = g_levels.find(me.current_level);
+    if (lit != g_levels.end())
+    {
+        MPActiveLevel& lvl = *lit->second;
+        // Keep me.id in players_present until post-end_game cleanup so that
+        // was_last_on_level saves the floor cleanly and dump_char() can still
+        // inspect env; _active_players_on_level() already filters !alive/escaped.
+        _remove_avatar_from_env(*lvl.lvl_env, me.id);
+        _wake_players(lvl.players_present, true, me.id);
+    }
+    g_mp_cv.notify_all();
 }
 
 void mp_broadcast_message(const string& msg, int exclude_pid)

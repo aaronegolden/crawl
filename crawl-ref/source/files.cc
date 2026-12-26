@@ -2749,12 +2749,150 @@ static void _save_game_exit()
     tiles.send_exit_reason("saved");
 #endif
 
+#ifdef MULTIPLAYER
+    mp_on_save_closed();
+#endif
     delete you.save;
     you.save = 0;
 }
 
+#ifdef MULTIPLAYER
+void mp_save_guest_to_package(package *pkg, const string &prefix)
+{
+    if (!pkg)
+        return;
+
+    {
+        writer outf(pkg, prefix + "chr");
+        write_save_version(outf, save_version::current());
+        tag_write(TAG_CHR, outf);
+    }
+    {
+        writer outf(pkg, prefix + "you");
+        write_save_version(outf, save_version::current());
+        mp_tag_write_guest(outf);
+    }
+    {
+        writer w(pkg, prefix + "st");
+        StashTrack.save(w);
+    }
+    {
+        writer w(pkg, prefix + "kil");
+        you.kills.save(w);
+    }
+    {
+        writer w(pkg, prefix + "tc");
+        travel_cache.save(w);
+    }
+    {
+        writer w(pkg, prefix + "msg");
+        save_messages(w);
+    }
+}
+
+bool mp_load_guest_from_package(package *pkg, const string &prefix)
+{
+    if (!pkg || !pkg->has_chunk(prefix + "chr") || !pkg->has_chunk(prefix + "you"))
+        return false;
+
+    try
+    {
+        // Restore TAG_CHR first (sets species, char_class, experience_level, religion, etc.)
+        {
+            reader chr_inf(pkg, prefix + "chr");
+            const save_version cver = get_save_version(chr_inf);
+            if (cver.major != TAG_MAJOR_VERSION)
+                return false;
+            unsigned int len = unmarshallInt(chr_inf);
+            if (len > 4096)
+                return false;
+            vector<unsigned char> buf(len);
+            chr_inf.read(&buf[0], len);
+            reader cth(buf);
+            uint8_t format = 0;
+            cth.read(&format, 1);
+            if (format > TAG_CHR_FORMAT)
+                return false;
+            player_save_info save_info = tag_read_char_info(cth, format, cver.major, cver.minor);
+            you.init_from_save_info(save_info);
+        }
+
+        reader inf(pkg, prefix + "you");
+        const save_version version = get_save_version(inf);
+        if (version.major != TAG_MAJOR_VERSION)
+            return false;
+        inf.setMinorVersion(version.minor);
+        mp_tag_read_guest(inf);
+        const int minorVersion = version.minor;
+
+        // Note: StashTrack and travel_cache are shared across the co-op party
+        // (loaded from the host's primary chunks), so we intentionally do NOT
+        // overwrite them with an older per-guest snapshot.
+        if (pkg->has_chunk(prefix + "kil"))
+        {
+            reader r(pkg, prefix + "kil", minorVersion);
+            you.kills.load(r);
+        }
+        if (pkg->has_chunk(prefix + "msg"))
+        {
+            reader r(pkg, prefix + "msg", minorVersion);
+            load_messages(r);
+        }
+
+        check_selected_skills();
+        init_four_winds();
+        calc_hp();
+        calc_mp();
+        return true;
+    }
+    catch (...)
+    {
+        return false;
+    }
+}
+
+void mp_delete_guest_from_package(package *pkg, const string &prefix)
+{
+    if (!pkg)
+        return;
+    const char *suffixes[] = { "chr", "you", "st", "kil", "tc", "msg" };
+    for (const char *suf : suffixes)
+    {
+        const string name = prefix + suf;
+        if (pkg->has_chunk(name))
+            pkg->delete_chunk(name);
+    }
+}
+
+void mp_promote_current_player_to_primary_save(package *pkg, const string &old_prefix)
+{
+    if (!pkg)
+        return;
+    unwind_var<package*> save_guard(you.save, pkg);
+    unwind_bool need_save_guard(crawl_state.need_save, true);
+    _save_game_base();
+    mp_delete_guest_from_package(pkg, old_prefix);
+    pkg->commit();
+}
+#endif
+
 void save_game(bool leave_game, const char *farewellmsg)
 {
+#ifdef MULTIPLAYER
+    if (mp_is_guest_thread())
+    {
+        mp_save_this_guest(true);
+        if (leave_game)
+        {
+#ifdef USE_TILE_WEB
+            tiles.send_exit_reason("saved");
+            tiles.flush_messages();
+#endif
+            game_ended(game_exit::save, farewellmsg ? farewellmsg : "Saved & disconnected from co-op game.");
+        }
+        return;
+    }
+#endif
     unwind_bool saving_game(crawl_state.saving_game, true);
     // Should you.no_save disable more here? Currently it entails an empty
     // package, and persists won't save, but there's a bunch of other stuff
@@ -2779,6 +2917,9 @@ void save_game(bool leave_game, const char *farewellmsg)
     // Stack allocated string's go in separate function,
     // so Valgrind doesn't complain.
     _save_game_base();
+#ifdef MULTIPLAYER
+    mp_save_all_guests_and_levels();
+#endif
 
     // If just save, early out.
     if (!leave_game)
