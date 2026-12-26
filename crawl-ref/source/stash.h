@@ -328,6 +328,9 @@ private:
     void new_level();
 };
 
+#ifdef MULTIPLAYER
+#define StashTrack (*real_StashTrack)
+#endif
 extern StashTracker StashTrack;
 
 void maybe_update_stashes();

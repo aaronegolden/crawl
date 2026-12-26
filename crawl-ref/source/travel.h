@@ -588,6 +588,9 @@ protected:
     bool try_fallback;
 };
 
+#ifdef MULTIPLAYER
+#define travel_cache (*real_travel_cache)
+#endif
 extern TravelCache travel_cache;
 
 void do_interlevel_travel();

@@ -158,7 +158,12 @@ public:
     static string item_name_simple(const item_def& item, bool ident = false);
 };
 
+#ifdef MULTIPLAYER
+extern ShoppingList *real_shopping_list;
+#define shopping_list (*real_shopping_list)
+#else
 extern ShoppingList shopping_list;
+#endif
 
 #if TAG_MAJOR_VERSION == 34
 #define REMOVED_DEAD_SHOPS_KEY "removed_dead_shops"

@@ -107,7 +107,7 @@ static int option_get(lua_State *ls)
 
     const option_handler *oh = get_handler(opt);
     if (oh)
-#ifdef DEBUG_GLOBALS
+#if defined(DEBUG_GLOBALS) || defined(MULTIPLAYER)
         return oh->handler(ls, opt, (char*)real_Options+(intptr_t)oh->data, true);
 #else
         return oh->handler(ls, opt, oh->data, true);
@@ -124,7 +124,11 @@ static int option_set(lua_State *ls)
 
     const option_handler *oh = get_handler(opt);
     if (oh)
+#if defined(DEBUG_GLOBALS) || defined(MULTIPLAYER)
+        oh->handler(ls, opt, (char*)real_Options+(intptr_t)oh->data, false);
+#else
         oh->handler(ls, opt, oh->data, false);
+#endif
 
     return 0;
 }

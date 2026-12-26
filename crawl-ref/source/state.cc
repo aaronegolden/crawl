@@ -66,7 +66,7 @@ game_state::game_state()
       tiles_disabled(false),
       title_screen(true),
       invisible_targeting(false),
-      darken_range(nullptr), unsaved_macros(false), disables(),
+      darken_range(nullptr), flash_monsters(nullptr), unsaved_macros(false), disables(),
       minor_version(-1), save_rcs_version(),
       nonempty_buffer_flush_errors(false),
       last_builder_error_fatal(false),

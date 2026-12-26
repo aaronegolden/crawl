@@ -131,7 +131,7 @@ struct crawl_environment
     string placing_vault;
 };
 
-#ifdef DEBUG_GLOBALS
+#if defined(DEBUG_GLOBALS) || defined(MULTIPLAYER)
 #define env (*real_env)
 #endif
 extern struct crawl_environment env;

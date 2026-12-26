@@ -133,4 +133,9 @@ private:
     list<dgn_listener_def> listeners;
 };
 
+#ifdef MULTIPLAYER
+extern dgn_event_dispatcher *real_dungeon_events;
+#define dungeon_events (*real_dungeon_events)
+#else
 extern dgn_event_dispatcher dungeon_events;
+#endif

@@ -77,6 +77,9 @@ protected:
 };
 
 // The global monster cache.
+#ifdef MULTIPLAYER
+#define mcache (*real_mcache)
+#endif
 extern mcache_manager mcache;
 
 #endif
