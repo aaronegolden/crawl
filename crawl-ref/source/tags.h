@@ -204,6 +204,10 @@ void remove_removed_library_spells(FixedBitVector<NUM_SPELLS>& lib);
 
 void tag_read(reader &inf, tag_type tag_id);
 void tag_write(tag_type tagID, writer &outf);
+#ifdef MULTIPLAYER
+void mp_tag_write_guest(writer &outf);
+void mp_tag_read_guest(reader &inf);
+#endif
 player_save_info tag_read_char_info(reader &th, uint8_t format, uint8_t major,
                                                                 uint32_t minor);
 

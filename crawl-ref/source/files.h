@@ -103,6 +103,12 @@ void save_game(bool leave_game, const char *bye = nullptr);
 
 // Save game without exiting (used when changing levels).
 void save_game_state();
+#ifdef MULTIPLAYER
+void mp_save_guest_to_package(package *pkg, const string &prefix);
+bool mp_load_guest_from_package(package *pkg, const string &prefix);
+void mp_delete_guest_from_package(package *pkg, const string &prefix);
+void mp_promote_current_player_to_primary_save(package *pkg, const string &old_prefix);
+#endif
 
 void write_save_version(writer &file, save_version version);
 save_version get_save_version(reader &file);

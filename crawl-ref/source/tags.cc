@@ -87,6 +87,11 @@
 #include "stringutil.h"
 #include "syscalls.h"
 #include "tag-version.h"
+#include "unwind.h"
+
+#ifdef MULTIPLAYER
+static bool s_mp_guest_tag_io = false;
+#endif
 #include "terrain.h"
 #include "timed-effects.h"
 #include "rltiles/tiledef-dngn.h"
@@ -1995,17 +2000,32 @@ static void _tag_construct_you(writer &th)
     marshallUnsigned(th, you.game_seed);
     marshallBoolean(th, you.fully_seeded); // TODO: remove on major version inc?
     marshallBoolean(th, you.deterministic_levelgen);
-    CrawlVector rng_states = rng::generators_to_vector();
-    rng_states.write(th);
+#ifdef MULTIPLAYER
+    if (s_mp_guest_tag_io)
+    {
+        CrawlVector empty_rng;
+        empty_rng.write(th);
+    }
+    else
+#endif
+    {
+        CrawlVector rng_states = rng::generators_to_vector();
+        rng_states.write(th);
+    }
 
     CANARY;
 
-    // don't let vault caching errors leave a normal game with sprint scoring
-    if (!crawl_state.game_is_sprint())
-        ASSERT(!_calc_score_exists());
+#ifdef MULTIPLAYER
+    if (!s_mp_guest_tag_io)
+#endif
+    {
+        // don't let vault caching errors leave a normal game with sprint scoring
+        if (!crawl_state.game_is_sprint())
+            ASSERT(!_calc_score_exists());
 
-    if (!dlua.callfn("dgn_save_data", "u", &th))
-        mprf(MSGCH_ERROR, "Failed to save Lua data: %s", dlua.error.c_str());
+        if (!dlua.callfn("dgn_save_data", "u", &th))
+            mprf(MSGCH_ERROR, "Failed to save Lua data: %s", dlua.error.c_str());
+    }
 
     CANARY;
 
@@ -4842,7 +4862,12 @@ static void _tag_read_you(reader &th)
         ASSERT(count == 1);
         you.game_seed = unmarshallUnsigned(th);
         dprf("Unmarshalling seed %" PRIu64, you.game_seed);
+#ifdef MULTIPLAYER
+        if (!s_mp_guest_tag_io)
+            crawl_state.seed = you.game_seed;
+#else
         crawl_state.seed = you.game_seed;
+#endif
         you.fully_seeded = unmarshallBoolean(th);
 #if TAG_MAJOR_VERSION == 34
         // there is no way to tell the levelgen method for games before this
@@ -4855,7 +4880,12 @@ static void _tag_read_you(reader &th)
         you.deterministic_levelgen = unmarshallBoolean(th);
         CrawlVector rng_states;
         rng_states.read(th);
+#ifdef MULTIPLAYER
+        if (!s_mp_guest_tag_io)
+            rng::load_generators(rng_states);
+#else
         rng::load_generators(rng_states);
+#endif
 #if TAG_MAJOR_VERSION == 34
     }
 #endif
@@ -4866,6 +4896,9 @@ static void _tag_read_you(reader &th)
 
     EAT_CANARY;
 
+#ifdef MULTIPLAYER
+    if (!s_mp_guest_tag_io)
+#endif
     if (!dlua.callfn("dgn_load_data", "u", &th))
     {
         mprf(MSGCH_ERROR, "Failed to load Lua persist table: %s",
@@ -9242,3 +9275,65 @@ void tag_write_ghosts(writer &th, const vector<ghost_demon> &ghosts)
     global_ghosts = ghosts;
     tag_write(TAG_GHOST, th);
 }
+
+#ifdef MULTIPLAYER
+void mp_tag_write_guest(writer &th)
+{
+    unwind_bool guard(s_mp_guest_tag_io, true);
+    _tag_construct_you(th);
+    CANARY;
+    _tag_construct_you_items(th);
+    CANARY;
+
+    marshallPlaceInfo(th, you.global_info);
+    vector<PlaceInfo> list = you.get_all_place_info();
+    marshallShort(th, list.size());
+    for (const PlaceInfo &place : list)
+        marshallPlaceInfo(th, place);
+
+    marshallLevelXPInfo(th, you.global_xp_info);
+    vector<LevelXPInfo> xp_list = you.get_all_xp_info();
+    marshallShort(th, xp_list.size());
+    for (const LevelXPInfo &info : xp_list)
+        marshallLevelXPInfo(th, info);
+}
+
+void mp_tag_read_guest(reader &th)
+{
+    unwind_bool guard(s_mp_guest_tag_io, true);
+    const abyss_state saved_abyss = abyssal_state;
+    const string saved_rcs_ver = crawl_state.save_rcs_version;
+
+    _tag_read_you(th);
+    abyssal_state = saved_abyss;
+    crawl_state.save_rcs_version = saved_rcs_ver;
+
+    EAT_CANARY;
+    _tag_read_you_items(th);
+    EAT_CANARY;
+
+    PlaceInfo place_info = unmarshallPlaceInfo(th);
+    if (place_info.is_global())
+        you.set_place_info(place_info);
+    unsigned short count_p = (unsigned short) unmarshallShort(th);
+    for (int i = 0; i < count_p; ++i)
+    {
+        place_info = unmarshallPlaceInfo(th);
+        if (!place_info.is_global())
+            you.set_place_info(place_info);
+    }
+
+    auto xp_info = unmarshallLevelXPInfo(th);
+    if (xp_info.is_global())
+        you.set_level_xp_info(xp_info);
+    count_p = (unsigned short) unmarshallShort(th);
+    for (int i = 0; i < count_p; ++i)
+    {
+        xp_info = unmarshallLevelXPInfo(th);
+        if (!xp_info.is_global())
+            you.set_level_xp_info(xp_info);
+    }
+
+    reset_training();
+}
+#endif

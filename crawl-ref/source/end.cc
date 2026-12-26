@@ -220,6 +220,21 @@ NORETURN void end(int exit_code, bool print_error, const char *format, ...)
 void delete_files()
 {
     crawl_state.need_save = false;
+#ifdef MULTIPLAYER
+    if (mp_is_guest_thread())
+    {
+        you.save = 0;
+        return;
+    }
+    if (mp_has_other_living_players())
+    {
+        // Keep g_shared_save open while surviving guests keep playing!
+        mp_save_all_guests_and_levels();
+        you.save = 0;
+        return;
+    }
+    mp_on_save_closed();
+#endif
     you.save->unlink();
     delete you.save;
     you.save = 0;
@@ -330,6 +345,9 @@ NORETURN void end_game(scorefile_entry &se)
 #if defined(DGL_WHEREIS) || defined(USE_TILE_WEB)
     const string reason = _exit_type_to_string(exit_reason);
 
+#ifdef MULTIPLAYER
+    if (!mp_is_guest_thread())
+#endif
     update_whereis(reason.c_str());
 #else
     UNUSED(_exit_type_to_string);

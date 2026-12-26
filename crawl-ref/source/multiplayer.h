@@ -55,7 +55,15 @@ void mp_after_load_level(const level_id& new_level, dungeon_feature_type stair_t
 bool mp_is_level_shared(const level_id& lid);
 bool mp_is_level_active(const level_id& lid);
 void mp_excursion_go_to(const level_id& original, const level_id& next);
+void mp_clear_guest_save_ptr();
 void mp_purge_stale_avatars();
+void mp_save_this_guest(bool commit);
+void mp_save_all_guests_and_levels();
+void mp_on_save_closed();
+
+// Host survival / guest takeover helpers
+bool mp_has_other_living_players();
+void mp_host_wait_for_guests();
 
 // Player avatar helpers (remote teammates represented as friendly monsters)
 bool mp_is_player_avatar(const monster& mon);
@@ -84,7 +92,8 @@ void mp_share_level_visited(const level_id& level);
 bool mp_party_has_orb();
 bool mp_monster_should_goldify(const monster& mons);
 
-// Broadcast messaging
+// Death & victory
+void mp_notify_player_died(kill_method_type kill_type, const string& killer_name);
 void mp_broadcast_message(const string& msg, int exclude_pid = -1);
 
 #endif // MULTIPLAYER

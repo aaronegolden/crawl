@@ -430,6 +430,15 @@ static void _launch_game_loop()
         {
             game_ended = true;
             crawl_state.last_game_exit = ge;
+#ifdef MULTIPLAYER
+            if (!mp_is_guest_thread()
+                && ge.exit_reason != game_exit::save
+                && mp_has_other_living_players())
+            {
+                mp_host_wait_for_guests();
+                break;
+            }
+#endif
             _reset_game();
 
             // Don't re-enter the Sprint menu with restart_after_save, as
