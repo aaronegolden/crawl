@@ -146,7 +146,11 @@ travel_exclude::travel_exclude()
 {
 }
 
+#ifdef MULTIPLAYER
+extern thread_local exclude_set curr_excludes; // in travel.cc
+#else
 extern exclude_set curr_excludes; // in travel.cc
+#endif
 
 void travel_exclude::set_los()
 {

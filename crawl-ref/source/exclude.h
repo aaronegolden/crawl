@@ -96,7 +96,11 @@ private:
     void add_exclude_points(travel_exclude& ex);
 };
 
+#ifdef MULTIPLAYER
+extern thread_local exclude_set curr_excludes; // in travel.cc
+#else
 extern exclude_set curr_excludes; // in travel.cc
+#endif
 
 bool is_excluded(const coord_def &p, const exclude_set &exc = curr_excludes);
 

@@ -17,6 +17,20 @@ public:
 
     void send(bool force = false);
 
+#ifdef MULTIPLAYER
+    void swap_with(WebTextArea &other)
+    {
+        std::swap(mx, other.mx);
+        std::swap(my, other.my);
+        std::swap(m_cbuf, other.m_cbuf);
+        std::swap(m_abuf, other.m_abuf);
+        std::swap(m_old_cbuf, other.m_old_cbuf);
+        std::swap(m_old_abuf, other.m_old_abuf);
+        std::swap(m_client_side_name, other.m_client_side_name);
+        std::swap(m_dirty, other.m_dirty);
+    }
+#endif
+
     int mx, my; // Size
 
 protected:

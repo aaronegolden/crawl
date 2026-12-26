@@ -101,6 +101,50 @@ TravelCache travel_cache;
 
 // Tracks the distance between the target location on the target level and the
 // stairs on the level.
+#ifdef MULTIPLAYER
+static thread_local vector<stair_info> curr_stairs;
+
+// Squares that are not safe to travel to on the current level.
+thread_local exclude_set curr_excludes;
+
+// This is where we last tried to take a stair during interlevel travel.
+// Note that last_stair.id.depth should be set to -1 before initiating interlevel
+// travel.
+static thread_local level_pos last_stair;
+
+// Where travel wants to get to.
+static thread_local level_pos level_target;
+
+// How many stairs there are between the source and destination of
+// interlevel travel, as estimated by level_distance.
+static thread_local int _Src_Dest_Level_Delta = -1;
+
+// Source level where interlevel travel was last activated.
+static thread_local level_id _Src_Level;
+
+// Remember the last place explore stopped because autopickup failed.
+static thread_local coord_def explore_stopped_pos;
+
+// The place in the Vestibule of Hell where all portals to Hell land.
+static thread_local level_pos travel_hell_entry;
+
+static thread_local string trans_travel_dest;
+
+// Array of points on the map, each value being the distance the character
+// would have to travel to get there. Negative distances imply that the point
+// is a) a trap or hostile terrain or b) only reachable by crossing a trap or
+// hostile terrain.
+thread_local travel_distance_grid_t travel_point_distance;
+
+// Apply slime wall checks when checking if squares are travelsafe.
+static thread_local bool g_Slime_Wall_Check = true;
+
+static thread_local uint8_t curr_waypoints[GXM][GYM];
+
+// If true, feat_is_traversable_now() returns the same as feat_is_traversable().
+// FIXME: eliminate this. It's needed for RMODE_CONNECTIVITY.
+static thread_local bool ignore_player_traversability = false;
+#else
 static vector<stair_info> curr_stairs;
 
 // Squares that are not safe to travel to on the current level.
@@ -143,6 +187,7 @@ static uint8_t curr_waypoints[GXM][GYM];
 // If true, feat_is_traversable_now() returns the same as feat_is_traversable().
 // FIXME: eliminate this. It's needed for RMODE_CONNECTIVITY.
 static bool ignore_player_traversability = false;
+#endif
 
 static bool _is_valid_waypoint_pos(const level_pos &pos);
 
@@ -197,7 +242,11 @@ bool deviant_route_warning::warn_continue_travel(
     return warned = yesno(prompt.c_str(), true, 'n', true, false);
 }
 
+#ifdef MULTIPLAYER
+static thread_local deviant_route_warning _Route_Warning;
+#else
 static deviant_route_warning _Route_Warning;
+#endif
 
 static bool _find_transtravel_square(const level_pos &pos,
                                      bool verbose = true);
@@ -436,7 +485,11 @@ struct cell_travel_safety
 };
 
 typedef FixedArray<cell_travel_safety, GXM, GYM> travel_safe_grid;
+#ifdef MULTIPLAYER
+static thread_local unique_ptr<travel_safe_grid> _travel_safe_grid;
+#else
 static unique_ptr<travel_safe_grid> _travel_safe_grid;
+#endif
 
 class precompute_travel_safety_grid
 {

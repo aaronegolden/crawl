@@ -136,7 +136,11 @@ int yesno(const char *str, bool allow_lowercase, int default_answer, bool clear_
 
     // Allow players to answer prompts via clua.
     // XXX: always not currently supported
+#ifdef MULTIPLAYER
+    static thread_local bool doing_c_answer_prompt_hook = false;
+#else
     static bool doing_c_answer_prompt_hook = false;
+#endif
     if (!doing_c_answer_prompt_hook)
     {
         unwind_bool no_reentry(doing_c_answer_prompt_hook, true);

@@ -595,16 +595,24 @@ public:
     int m_request_redraw_after; // force a redraw at this turn count
 };
 
+#ifdef MULTIPLAYER
+static thread_local colour_bar HP_Bar(LIGHTGREEN, GREEN, RED, DARKGREY);
+#else
 static colour_bar HP_Bar(LIGHTGREEN, GREEN, RED, DARKGREY);
+#endif
 
 #ifdef USE_TILE_LOCAL
 static colour_bar MP_Bar(BLUE, BLUE, LIGHTBLUE, DARKGREY);
+#elif defined(MULTIPLAYER)
+static thread_local colour_bar MP_Bar(LIGHTBLUE, BLUE, MAGENTA, DARKGREY);
 #else
 static colour_bar MP_Bar(LIGHTBLUE, BLUE, MAGENTA, DARKGREY);
 #endif
 
 #ifdef USE_TILE_LOCAL
 static colour_bar Noise_Bar(WHITE, LIGHTGREY, LIGHTGREY, DARKGREY);
+#elif defined(MULTIPLAYER)
+static thread_local colour_bar Noise_Bar(LIGHTGREY, LIGHTGREY, MAGENTA, DARKGREY);
 #else
 static colour_bar Noise_Bar(LIGHTGREY, LIGHTGREY, MAGENTA, DARKGREY);
 #endif

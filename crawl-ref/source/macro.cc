@@ -73,6 +73,15 @@ static macromap *all_maps[] =
     &Macros,
 };
 
+#ifdef MULTIPLAYER
+static thread_local keybuf Buffer;
+static thread_local keybuf SendKeysBuffer;
+
+#define USERFUNCBASE -10000
+static vector<string> userfunctions;
+
+static thread_local vector<key_recorder*> recorders;
+#else
 static keybuf Buffer;
 static keybuf SendKeysBuffer;
 
@@ -80,6 +89,7 @@ static keybuf SendKeysBuffer;
 static vector<string> userfunctions;
 
 static vector<key_recorder*> recorders;
+#endif
 
 typedef map<string, int> name_to_cmd_map;
 typedef map<int, string> cmd_to_name_map;
@@ -649,7 +659,11 @@ static void macro_buf_add_long(keyseq actions,
 
 // Number of keys from start of buffer that have already gone through
 // macro expansion.
+#ifdef MULTIPLAYER
+static thread_local int expanded_keys_left = 0;
+#else
 static int expanded_keys_left = 0;
+#endif
 static void _register_expanded_keys(int num, bool reverse)
 {
     expanded_keys_left += num;
@@ -662,7 +676,11 @@ static void _register_expanded_keys(int num, bool reverse)
     }
 }
 
+#ifdef MULTIPLAYER
+static thread_local int macro_keys_left = -1;
+#else
 static int macro_keys_left = -1;
+#endif
 
 void macro_clear_buffers()
 {

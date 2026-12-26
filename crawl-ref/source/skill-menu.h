@@ -68,7 +68,11 @@ protected:
 class SkillMenuEntry
 {
 public:
+#ifdef MULTIPLAYER
+    static thread_local menu_letter2 m_letter;
+#else
     static menu_letter2 m_letter;
+#endif
 
     SkillMenuEntry() {};
     SkillMenuEntry(coord_def coord);

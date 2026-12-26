@@ -41,8 +41,13 @@
 #include "unicode.h"
 #include "viewmap.h"
 
+#ifdef MULTIPLAYER
+static thread_local layers_type _layers = LAYERS_ALL;
+static thread_local layers_type _layers_saved = Layer::None;
+#else
 static layers_type _layers = LAYERS_ALL;
 static layers_type _layers_saved = Layer::None;
+#endif
 
 crawl_view_geometry crawl_view;
 

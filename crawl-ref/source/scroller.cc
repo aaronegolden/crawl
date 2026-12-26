@@ -10,8 +10,13 @@
 
 using namespace ui;
 
+#ifdef MULTIPLAYER
+static thread_local vector<formatted_scroller*> open_scrollers;
+static thread_local bool from_webtiles;
+#else
 static vector<formatted_scroller*> open_scrollers;
 static bool from_webtiles;
+#endif
 
 void formatted_scroller::add_formatted_string(const formatted_string& fs, bool new_line)
 {

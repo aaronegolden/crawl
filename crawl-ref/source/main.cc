@@ -181,7 +181,11 @@ game_state crawl_state;
 
 void world_reacts();
 
+#ifdef MULTIPLAYER
+static thread_local key_recorder repeat_again_rec;
+#else
 static key_recorder repeat_again_rec;
+#endif
 
 // Clockwise, around the compass from north (same order as run_dir_type)
 const struct coord_def Compass[9] =

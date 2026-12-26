@@ -407,7 +407,11 @@ void assert_valid_cursor_pos()
         cgetpos(_find_correct_region()).y, _find_correct_region());
 }
 
+#ifdef MULTIPLAYER
+static thread_local GotoRegion _current_region = GOTO_CRT;
+#else
 static GotoRegion _current_region = GOTO_CRT;
+#endif
 
 void cgotoxy(int x, int y, GotoRegion region)
 {
@@ -482,7 +486,11 @@ void cscroll(int n, GotoRegion region)
         scroll_message_window(n);
 }
 
+#ifdef MULTIPLAYER
+thread_local mouse_mode mouse_control::ms_current_mode = MOUSE_MODE_NORMAL;
+#else
 mouse_mode mouse_control::ms_current_mode = MOUSE_MODE_NORMAL;
+#endif
 
 mouse_control::mouse_control(mouse_mode mode, bool notify)
     : m_notify(notify)

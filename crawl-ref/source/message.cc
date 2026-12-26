@@ -381,7 +381,15 @@ static cglyph_t _prefix_glyph(prefix_type p)
 
 static bool _pre_more();
 
+#ifdef MULTIPLAYER
+class message_window;
+static bool& _mp_temporary();
+static message_window& _mp_msgwin();
+#define _temporary (_mp_temporary())
+#define msgwin (_mp_msgwin())
+#else
 static bool _temporary = false;
+#endif
 
 class message_window
 {
@@ -735,7 +743,9 @@ public:
     }
 };
 
+#ifndef MULTIPLAYER
 message_window msgwin;
+#endif
 
 void display_message_window()
 {
@@ -923,12 +933,71 @@ public:
 #endif
 };
 
+#ifdef MULTIPLAYER
+struct mp_message_ctx
+{
+    message_window msgwin_val;
+    message_store buffer_val;
+    bool more = false;
+    bool last_more = false;
+    bool temporary = false;
+    int last_msg_turn = -1;
+    string prompt;
+    bool autoclear_more = false;
+};
+
+static mp_message_ctx* _cur_msg_ctx = nullptr;
+
+static mp_message_ctx* _ensure_msg_ctx()
+{
+    if (!_cur_msg_ctx)
+        _cur_msg_ctx = new mp_message_ctx();
+    return _cur_msg_ctx;
+}
+
+static bool& _mp_temporary() { return _ensure_msg_ctx()->temporary; }
+static message_window& _mp_msgwin() { return _ensure_msg_ctx()->msgwin_val; }
+#define buffer (_ensure_msg_ctx()->buffer_val)
+#define _more (_ensure_msg_ctx()->more)
+#define _last_more (_ensure_msg_ctx()->last_more)
+#define _last_msg_turn (_ensure_msg_ctx()->last_msg_turn)
+#define _prompt (_ensure_msg_ctx()->prompt)
+#define autoclear_more (_ensure_msg_ctx()->autoclear_more)
+
+mp_message_ctx* mp_create_message_ctx()
+{
+    return new mp_message_ctx();
+}
+
+void mp_destroy_message_ctx(mp_message_ctx* ctx)
+{
+    if (ctx)
+    {
+        if (_cur_msg_ctx == ctx)
+            _cur_msg_ctx = nullptr;
+        delete ctx;
+    }
+}
+
+void mp_set_message_ctx(mp_message_ctx* ctx)
+{
+    _cur_msg_ctx = ctx;
+}
+
+mp_message_ctx* mp_get_message_ctx()
+{
+    return _ensure_msg_ctx();
+}
+#else
 // Circular buffer for keeping past messages.
 message_store buffer;
 
 #ifdef USE_TILE_WEB
 bool _more = false, _last_more = false;
+#endif
+#endif
 
+#ifdef USE_TILE_WEB
 void webtiles_send_messages()
 {
     // defer sending any messages to client in this form until a game is
@@ -1505,7 +1574,9 @@ void msgwin_clear_temporary()
     msgwin.roll_back();
 }
 
+#ifndef MULTIPLAYER
 static int _last_msg_turn = -1; // Turn of last message.
+#endif
 
 static void _mpr(string text, msg_channel_type channel, int param, bool nojoin,
                  bool cap)
@@ -1619,7 +1690,9 @@ static string show_prompt(string prompt)
     return colour_string(prompt, colour_msg(colour));
 }
 
+#ifndef MULTIPLAYER
 static string _prompt;
+#endif
 void msgwin_prompt(string prompt)
 {
     msgwin_set_temporary(true);
@@ -1866,7 +1939,9 @@ void clear_messages(bool force)
     //       leading character than '-'.
 }
 
+#ifndef MULTIPLAYER
 static bool autoclear_more = false;
+#endif
 
 void set_more_autoclear(bool on)
 {

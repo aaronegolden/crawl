@@ -154,7 +154,11 @@ const int PD_CLOUD = -20101;
  * ***********************************************************************
  * referenced in: travel - view
  * *********************************************************************** */
+#ifdef MULTIPLAYER
+extern thread_local travel_distance_grid_t travel_point_distance;
+#else
 extern travel_distance_grid_t travel_point_distance;
+#endif
 
 ////////////////////////////////////////////////////////////////////////////
 // Structs for interlevel travel.

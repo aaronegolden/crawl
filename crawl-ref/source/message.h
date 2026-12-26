@@ -109,6 +109,14 @@ void msgwin_new_cmd();
 // Tell the message window that a new turn has started.
 void msgwin_new_turn();
 
+#ifdef MULTIPLAYER
+struct mp_message_ctx;
+mp_message_ctx* mp_create_message_ctx();
+void mp_destroy_message_ctx(mp_message_ctx* ctx);
+void mp_set_message_ctx(mp_message_ctx* ctx);
+mp_message_ctx* mp_get_message_ctx();
+#endif
+
 namespace msg
 {
     bool uses_stderr(msg_channel_type channel);

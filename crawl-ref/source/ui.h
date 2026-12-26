@@ -525,7 +525,11 @@ private:
 
     string m_sync_id;
 
+#ifdef MULTIPLAYER
+    static thread_local struct slots {
+#else
     static struct slots {
+#endif
         Slot<Widget, bool(const Event&)> event;
         Slot<Widget, bool(const Event&)> hotkey;
         Slot<Widget, bool()> layout_pop;
