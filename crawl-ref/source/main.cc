@@ -3184,3 +3184,18 @@ static void _update_replay_state()
 
     repeat_again_rec.clear();
 }
+
+#ifdef MULTIPLAYER
+void mp_run_guest_game_loop()
+{
+    remove_key_recorder(&repeat_again_rec);
+    add_key_recorder(&repeat_again_rec);
+    _set_removed_types_as_identified();
+    _prep_input();
+    while (true)
+    {
+        mp_check_pending_death();
+        _input();
+    }
+}
+#endif

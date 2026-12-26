@@ -691,6 +691,22 @@ wint_t TilesFramework::_handle_control_message(sockaddr_un addr, string data)
         m_pending_text_input = text->string_;
         c = _remove_first_character_utf8(m_pending_text_input);
     }
+#ifdef MULTIPLAYER
+    else if (msgtype == "mp_join")
+    {
+        JsonWrapper user = json_find_member(obj.node, "username");
+        JsonWrapper sock = json_find_member(obj.node, "socket");
+        user.check(JSON_STRING);
+        sock.check(JSON_STRING);
+        mp_handle_join_request(user->string_, sock->string_);
+    }
+    else if (msgtype == "mp_disconnect")
+    {
+        JsonWrapper user = json_find_member(obj.node, "username");
+        user.check(JSON_STRING);
+        mp_handle_disconnect_request(user->string_);
+    }
+#endif
 
     return c;
 }
