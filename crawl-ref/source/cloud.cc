@@ -33,6 +33,9 @@
 #include "mon-clone.h"
 #include "mon-death.h"
 #include "mon-place.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "nearby-danger.h" // Compass (for random_walk, CloudGenerator)
 #include "player-stats.h"
 #include "religion.h"
@@ -450,6 +453,9 @@ cloud_struct::cloud_struct(coord_def p, cloud_type c, int d, int spread,
                            int excl)
     : pos(p), type(c), decay(d), spread_rate(spread), whose(kc), killer(kt),
       source(src), excl_rad(excl)
+#ifdef MULTIPLAYER
+      , mp_owner_pid((kc == KC_YOU || kc == KC_FRIENDLY) ? mp_current_player_id() : -1)
+#endif
 {
     ASSERT(_killer_whose_match(whose, killer));
 
@@ -1077,6 +1083,17 @@ bool actor_cloud_immune(const actor &act, const cloud_struct &cloud)
     if (actor_cloud_immune(act, cloud.type))
         return true;
 
+#ifdef MULTIPLAYER
+    // Teammate players take normal cloud damage on their own turns (self-harm
+    // parity), so only skip applying player-owned clouds to remote avatars on
+    // OTHER players' turns (prevents double-ticking across independent clocks).
+    if (act.is_monster() && mp_is_player_avatar(*act.as_monster())
+        && (cloud.whose == KC_YOU || cloud.whose == KC_FRIENDLY))
+    {
+        return true;
+    }
+#endif
+
     if (!could_harm(cloud.agent(), &act))
         return true;
 
@@ -1584,6 +1601,15 @@ static void _actor_apply_cloud(actor *act, cloud_struct &cloud)
              oppr_name.c_str(),
              cloud.cloud_name().c_str());
 
+#ifdef MULTIPLAYER
+        if (mons)
+        {
+            if (cloud.mp_owner_pid >= 0)
+                mons->props[MP_LAST_DAMAGE_PID_KEY] = cloud.mp_owner_pid;
+            else
+                mons->props.erase(MP_LAST_DAMAGE_PID_KEY);
+        }
+#endif
         act->hurt(oppressor, final_damage, cloud_flavour,
                   KILLED_BY_CLOUD, "", cloud.cloud_name(true));
     }

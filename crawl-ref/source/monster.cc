@@ -4362,6 +4362,22 @@ int monster::hurt(const actor *agent, int amount, beam_type flavour,
         amount = min(amount, hit_points);
         hit_points -= amount;
 
+#ifdef MULTIPLAYER
+        // Track which player dealt the final damage (for Gozag corpse goldification).
+        // Clouds record their true caster pid before calling hurt(); poison keeps
+        // the original poisoner's pid.
+        if (amount > 0 && kill_type != KILLED_BY_CLOUD && kill_type != KILLED_BY_POISON)
+        {
+            if (agent && agent->is_player())
+                props[MP_LAST_DAMAGE_PID_KEY] = mp_current_player_id();
+            else if (agent && agent->is_monster()
+                     && mp_is_player_avatar(*agent->as_monster()))
+                props[MP_LAST_DAMAGE_PID_KEY] = mp_avatar_player_id(*agent->as_monster());
+            else
+                props.erase(MP_LAST_DAMAGE_PID_KEY);
+        }
+#endif
+
         if (flavour == BEAM_DESTRUCTION || flavour == BEAM_MINDBURST)
         {
             if (has_blood())

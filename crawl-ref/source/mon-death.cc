@@ -2009,7 +2009,11 @@ static bool _apply_necromancy(monster &mons, bool quiet, bool corpse_gone,
 {
     // This is a hostile effect, and monsters are dirty cheaters. Sorry!
     if (mons.has_ench(ENCH_BOUND_SOUL)
+#ifdef MULTIPLAYER
+        && !mp_monster_should_goldify(mons))
+#else
         && !have_passive(passive_t::goldify_corpses))
+#endif
     {
         _make_derived_monster(&mons, quiet, MONS_SIMULACRUM,
                              SAME_ATTITUDE(&mons),
@@ -2042,7 +2046,11 @@ static bool _apply_necromancy(monster &mons, bool quiet, bool corpse_gone,
         return true;
     }
 
+#ifdef MULTIPLAYER
+    if (corpse_gone || mp_monster_should_goldify(mons))
+#else
     if (corpse_gone || have_passive(passive_t::goldify_corpses))
+#endif
         return false;
 
     if (in_los && (_animate_dead_reap(mons)))
@@ -2212,7 +2220,11 @@ bool mons_will_goldify(const monster &mons)
     // Under Gozag, monsters turn into gold on death.
     // Temporary Tukima's Dance weapons stay as weapons (no free gold),
     // permanent dancing weapons turn to gold like other monsters.
+#ifdef MULTIPLAYER
+    return mp_monster_should_goldify(mons) && mons_gives_xp(mons, you);
+#else
     return have_passive(passive_t::goldify_corpses) && mons_gives_xp(mons, you);
+#endif
 }
 
 void handle_monster_dies_lua(monster& mons, killer_type killer)
@@ -2968,8 +2980,13 @@ item_def* monster_die(monster& mons, killer_type killer,
             // Under Gozag, permanent dancing weapons get turned to gold.
             // Exception: Tukima'd weapons; we don't want to trickily punish Gozagites
             // for using Tukima's Dance.
+#ifdef MULTIPLAYER
+            if (mp_monster_should_goldify(mons)
+                && !mons.props.exists(TUKIMA_WEAPON))
+#else
             if (have_passive(passive_t::goldify_corpses)
                 && !mons.props.exists(TUKIMA_WEAPON))
+#endif
             {
                 if (mons_will_goldify(mons))
                 {

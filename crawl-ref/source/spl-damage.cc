@@ -42,6 +42,9 @@
 #include "mon-death.h"
 #include "mon-place.h"
 #include "mon-tentacle.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "mutation.h"
 #include "ouch.h"
 #include "prompt.h"
@@ -556,6 +559,14 @@ static int _los_spell_damage_actor(const actor* agent, actor &target,
     // Set conducts here. The monster needs to be alive when this is done, and
     // mons_adjust_flavoured() could kill it.
     monster *mon_targ = target.as_monster();
+#ifdef MULTIPLAYER
+    if (mon_targ && mp_is_player_avatar(*mon_targ)
+        && (YOU_KILL(beam.thrower)
+            || (agent && agent->is_monster() && agent->as_monster()->friendly())))
+    {
+        return 0;
+    }
+#endif
     god_conduct_trigger conducts[3];
     if (actual && YOU_KILL(beam.thrower) && mon_targ)
         set_attack_conducts(conducts, *mon_targ, you.aware_of(target));
@@ -1726,6 +1737,12 @@ static int _shatter_monsters(coord_def where, int pow, actor *agent)
 
     if (!mon || !mon->alive() || mon == agent || !could_harm(agent, mon))
         return 0;
+#ifdef MULTIPLAYER
+    // Shatter cannot hurt its player caster, so by self-harm parity it also
+    // does not hurt teammates.
+    if (agent && agent->is_player() && mp_is_player_avatar(*mon))
+        return 0;
+#endif
 
     const dice_def dam_dice = shatter_damage(pow, mon);
     int damage = max(0, dam_dice.roll() - random2(1 + mon->armour_class()));
@@ -2160,6 +2177,14 @@ static int _irradiate_cell(coord_def where, int pow, const actor &agent)
     actor *act = actor_at(where);
     if (!act || !act->alive() || !could_harm(&agent, act))
         return 0;
+#ifdef MULTIPLAYER
+    // Irradiate cannot hurt its caster, so it does not hurt teammates.
+    if (agent.is_player() && act->is_monster()
+        && mp_is_player_avatar(*act->as_monster()))
+    {
+        return 0;
+    }
+#endif
 
     const bool hitting_player = act->is_player();
 

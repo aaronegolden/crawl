@@ -1699,6 +1699,26 @@ bool mp_party_has_orb()
     return g_shared_orb;
 }
 
+bool mp_monster_should_goldify(const monster& mons)
+{
+    if (!g_mp_initialized)
+        return have_passive(passive_t::goldify_corpses);
+
+    // Gozag turns corpses to gold ONLY if the final blow / killing spell /
+    // killing cloud came from a player who worships Gozag (and is not under penance).
+    if (!mons.props.exists(MP_LAST_DAMAGE_PID_KEY))
+        return false;
+
+    const int pid = mons.props[MP_LAST_DAMAGE_PID_KEY].get_int();
+    if (pid < 0 || pid >= (int)g_players.size())
+        return false;
+    const MPPlayer& killer = *g_players[pid];
+    if (!killer.p_you)
+        return false;
+    return killer.p_you->religion == GOD_GOZAG
+           && !killer.p_you->penance[GOD_GOZAG];
+}
+
 void mp_broadcast_message(const string& msg, int exclude_pid)
 {
     if (!g_mp_initialized)

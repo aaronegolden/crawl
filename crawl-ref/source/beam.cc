@@ -53,6 +53,9 @@
 #include "mon-poly.h"
 #include "mon-util.h"
 #include "mon-tentacle.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "mutation.h"
 #include "nearby-danger.h"
 #include "options.h"
@@ -4959,7 +4962,11 @@ void bolt::enchantment_affect_monster(monster* mon)
 
     if (nasty_to(mon))
     {
-        if (BLAME_KILL(thrower))
+        if (BLAME_KILL(thrower)
+#ifdef MULTIPLAYER
+            && !mp_is_player_avatar(*mon)
+#endif
+            )
         {
             set_attack_conducts(conducts, *mon, you.aware_of(*mon) && !no_anger_allies);
 
@@ -5667,7 +5674,11 @@ void bolt::affect_monster(monster* mon)
 
     if (nasty_to(mon))
     {
-        if (agent() && agent()->is_player() && final > 0 && !no_anger_allies)
+        if (agent() && agent()->is_player() && final > 0 && !no_anger_allies
+#ifdef MULTIPLAYER
+            && !mp_is_player_avatar(*mon)
+#endif
+            )
             set_attack_conducts(conducts, *mon, you.aware_of(*mon));
     }
 
@@ -5873,6 +5884,19 @@ bool bolt::ignores_monster(const monster* mon) const
     // worshipping Fedhas, etc.
     if (shoot_through_actor(agent(), mon))
         return true;
+
+#ifdef MULTIPLAYER
+    // Self-harm parity: if the caster/player is immune to this beam/explosion
+    // (ignores_player()), teammates are equally immune; if it CAN hurt the
+    // caster (e.g. Fireball, Iceblast, bounced bolts), it can hurt teammates!
+    if (mp_is_player_avatar(*mon)
+        && (YOU_KILL(thrower)
+            || (agent() && agent()->is_monster() && agent()->as_monster()->friendly()))
+        && ignores_player())
+    {
+        return true;
+    }
+#endif
 
     // Missiles go past bushes and briar patches, unless aimed directly at them
     if (bush_immune(*mon))
