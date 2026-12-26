@@ -4,6 +4,9 @@
 **/
 
 #include "AppHdr.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 
 #include "mpr.h"
 #include "show.h"
@@ -417,6 +420,10 @@ void show_init(layers_type layers)
 
     for (vision_iterator ri(you); ri; ++ri)
         show_update_at(*ri, layers);
+
+#ifdef MULTIPLAYER
+    mp_apply_extended_sight(layers);
+#endif
 }
 
 // Emphasis may change while off-level. This catches up.

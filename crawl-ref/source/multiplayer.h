@@ -56,6 +56,14 @@ int mp_avatar_hurt(monster& avatar, const actor* agent, int amount,
 void mp_avatar_notify_message(const monster& avatar, const string& msg);
 bool mp_get_player_doll(int pid, dolls_data& out_doll);
 
+// Extended sight & consensus-gated independent clocks
+set<int> mp_get_coupled_players(int pid);
+void mp_apply_extended_sight(layers_type layers);
+int mp_monster_allowed_aut(const monster& mon, int player_dt);
+bool mp_monster_can_act(const monster& mon);
+void mp_after_monster_moved(monster& mon);
+void mp_world_reacts();
+
 // Broadcast messaging
 void mp_broadcast_message(const string& msg, int exclude_pid = -1);
 

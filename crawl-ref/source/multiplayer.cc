@@ -614,6 +614,105 @@ private:
     int prev_pid;
 };
 
+static vector<int> _active_players_on_level(const MPActiveLevel& lvl)
+{
+    vector<int> res;
+    for (int pid : lvl.players_present)
+    {
+        const MPPlayer& p = *g_players[pid];
+        if (p.in_dungeon && p.alive && p.connected && !p.escaped && !p.pending_death)
+            res.push_back(pid);
+    }
+    return res;
+}
+
+static bool _players_share_sight_or_monster(const MPActiveLevel& lvl,
+                                            int pid_a, int pid_b)
+{
+    const coord_def pos_a = g_players[pid_a]->p_you->pos();
+    const coord_def pos_b = g_players[pid_b]->p_you->pos();
+    if (!in_bounds(pos_a) || !in_bounds(pos_b))
+        return false;
+
+    // Direct LOS between players
+    if (cell_see_cell(pos_a, pos_b, LOS_DEFAULT))
+        return true;
+
+    // Extended sight: both players can see the same living non-avatar monster
+    const crawl_environment& e = *lvl.lvl_env;
+    for (int i = 0; i < MAX_MONSTERS; ++i)
+    {
+        const monster& m = e.mons[i];
+        if (!m.alive() || m.props.exists(MP_PLAYER_ID_KEY))
+            continue;
+        if (!in_bounds(m.pos()))
+            continue;
+        if (cell_see_cell(pos_a, m.pos(), LOS_DEFAULT)
+            && cell_see_cell(pos_b, m.pos(), LOS_DEFAULT))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static set<int> _compute_coupled_component(const MPActiveLevel& lvl, int start_pid)
+{
+    set<int> comp;
+    comp.insert(start_pid);
+
+    const vector<int> active = _active_players_on_level(lvl);
+    if (active.size() <= 1)
+        return comp;
+
+    // Ensure globallos and real_env point at lvl for cell_see_cell
+    crawl_environment* saved_env = real_env;
+    mp_globallos_ctx* saved_glos = mp_get_globallos();
+    real_env = lvl.lvl_env.get();
+    mp_set_globallos(lvl.globallos);
+
+    queue<int> q;
+    q.push(start_pid);
+    while (!q.empty())
+    {
+        int u = q.front();
+        q.pop();
+        for (int v : active)
+        {
+            if (comp.count(v))
+                continue;
+            if (_players_share_sight_or_monster(lvl, u, v))
+            {
+                comp.insert(v);
+                q.push(v);
+            }
+        }
+    }
+
+    real_env = saved_env;
+    mp_set_globallos(saved_glos);
+    return comp;
+}
+
+static void _wake_players(const set<int>& pids, bool request_redraw, int exclude_pid = -1)
+{
+    for (int pid : pids)
+    {
+        if (pid == exclude_pid)
+            continue;
+        MPPlayer& p = *g_players[pid];
+        if (request_redraw)
+            p.needs_redraw = true;
+        _signal_wakeup(p);
+    }
+    g_mp_cv.notify_all();
+}
+
+static void _clear_player_monster_credits(MPActiveLevel& lvl, int /*pid*/)
+{
+    lvl.monster_aut_rem.clear();
+}
+
 } // namespace
 
 // =========================================================================
@@ -961,6 +1060,185 @@ bool mp_get_player_doll(int pid, dolls_data& out_doll)
         return false;
     out_doll = p.equipped_doll;
     return true;
+}
+
+set<int> mp_get_coupled_players(int pid)
+{
+    set<int> res;
+    res.insert(pid);
+    if (!g_mp_initialized || pid < 0 || pid >= (int)g_players.size())
+        return res;
+    const MPPlayer& p = *g_players[pid];
+    if (!p.in_dungeon)
+        return res;
+    auto it = g_levels.find(p.current_level);
+    if (it == g_levels.end())
+        return res;
+    return _compute_coupled_component(*it->second, pid);
+}
+
+void mp_apply_extended_sight(layers_type layers)
+{
+    if (!g_mp_initialized)
+        return;
+
+    const MPPlayer& me = *g_players[tl_my_pid];
+    if (!me.in_dungeon)
+        return;
+
+    const set<int> coupled = mp_get_coupled_players(tl_my_pid);
+    if (coupled.size() <= 1)
+        return;
+
+    for (int other_pid : coupled)
+    {
+        if (other_pid == tl_my_pid)
+            continue;
+        const MPPlayer& other = *g_players[other_pid];
+        if (!other.in_dungeon || !other.alive || !other.connected)
+            continue;
+        const coord_def op = other.p_you->pos();
+        if (!in_bounds(op) || you.see_cell(op))
+            continue;
+
+        // Extended sight: reveal teammate's tile even when we only share a visible monster!
+        env.map_knowledge(op).clear_data();
+        force_show_update_at(op, layers);
+        env.map_knowledge(op).flags |= (MAP_SEEN_FLAG | MAP_VISIBLE_FLAG);
+        env.visible.insert(op);
+    }
+}
+
+int mp_monster_allowed_aut(const monster& mon, int player_dt)
+{
+    // Player avatars NEVER run monster AI
+    if (mp_is_player_avatar(mon))
+        return 0;
+
+    if (!g_mp_initialized || player_dt <= 0)
+        return player_dt;
+
+    const MPPlayer& me = *g_players[tl_my_pid];
+    if (!me.in_dungeon)
+        return player_dt;
+
+    auto it = g_levels.find(me.current_level);
+    if (it == g_levels.end())
+        return player_dt;
+
+    MPActiveLevel& lvl = *it->second;
+    const vector<int> all_active = _active_players_on_level(lvl);
+    if (all_active.size() <= 1)
+    {
+        lvl.monster_aut_rem.erase(mon.mid);
+        return player_dt;
+    }
+
+    // Determine which active players on this level can currently see `mon`
+    vector<int> viewers;
+    bool i_can_see = false;
+    for (int pid : all_active)
+    {
+        if (cell_see_cell(g_players[pid]->p_you->pos(), mon.pos(), LOS_DEFAULT))
+        {
+            viewers.push_back(pid);
+            if (pid == me.id)
+                i_can_see = true;
+        }
+    }
+
+    // Case A: Unseen monster (no player has LOS) -> owned by nearest player on this floor
+    if (viewers.empty())
+    {
+        lvl.monster_aut_rem.erase(mon.mid);
+        int nearest_pid = -1;
+        int best_dist = INT_MAX;
+        for (int pid : all_active)
+        {
+            int d = grid_distance(g_players[pid]->p_you->pos(), mon.pos());
+            if (d < best_dist)
+            {
+                best_dist = d;
+                nearest_pid = pid;
+            }
+        }
+        return (nearest_pid == me.id) ? player_dt : 0;
+    }
+
+    // Case B: Exactly one player sees `mon` -> moves 1:1 with that player only!
+    if (viewers.size() == 1)
+    {
+        lvl.monster_aut_rem.erase(mon.mid);
+        return (viewers[0] == me.id) ? player_dt : 0;
+    }
+
+    // Case C: Multiple players (N >= 2) see `mon` -> scaled 1/N energy per viewer!
+    // Each viewer's turn advances `mon` by dt / N auts (with exact remainder accumulation):
+    // - If all N players fight together, `mon` moves at 1x normal speed (N * dt/N = dt).
+    // - If one player is idle while another acts in sight, `mon` still advances at 1/N
+    //   speed instead of freezing forever, and stays locked onto its real foe.
+    if (!i_can_see)
+        return 0;
+
+    const int n = (int)viewers.size();
+    int& rem = lvl.monster_aut_rem[mon.mid];
+    rem += player_dt;
+    const int allowed = rem / n;
+    rem %= n;
+    return allowed;
+}
+
+bool mp_monster_can_act(const monster& mon)
+{
+    return !mp_is_player_avatar(mon);
+}
+
+void mp_after_monster_moved(monster& mon)
+{
+    if (!g_mp_initialized || !mon.alive())
+        return;
+
+    const MPPlayer& me = *g_players[tl_my_pid];
+    auto it = g_levels.find(me.current_level);
+    if (it == g_levels.end())
+        return;
+
+    MPActiveLevel& lvl = *it->second;
+    for (int pid : _active_players_on_level(lvl))
+    {
+        if (pid == me.id)
+            continue;
+        if (cell_see_cell(g_players[pid]->p_you->pos(), mon.pos(), LOS_DEFAULT))
+        {
+            // If a monster walked into another player's sight during our turn,
+            // don't let it chain a free extra move before that player sees it.
+            if (!cell_see_cell(me.p_you->pos(), mon.pos(), LOS_DEFAULT))
+                mon.speed_increment = min(mon.speed_increment, 79);
+            g_players[pid]->needs_redraw = true;
+            _signal_wakeup(*g_players[pid]);
+        }
+    }
+}
+
+void mp_world_reacts()
+{
+    if (!g_mp_initialized || !g_players[tl_my_pid]->in_dungeon)
+    {
+        world_reacts();
+        return;
+    }
+
+    // Completely independent player clocks: never block waiting on another player!
+    // Monsters are individually gated by mp_monster_allowed_aut() inside handle_monsters().
+    world_reacts();
+
+    MPPlayer& me = *g_players[tl_my_pid];
+    auto lit = g_levels.find(me.current_level);
+    if (lit != g_levels.end())
+    {
+        // Live-update all other players on the same level so they see our move immediately
+        _wake_players(lit->second->players_present, true, me.id);
+    }
 }
 
 void mp_broadcast_message(const string& msg, int exclude_pid)
