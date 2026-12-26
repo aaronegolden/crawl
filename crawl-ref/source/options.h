@@ -1042,7 +1042,7 @@ private:
 char32_t get_glyph_override(int c);
 object_class_type item_class_by_sym(char32_t c);
 
-#ifdef DEBUG_GLOBALS
+#if defined(DEBUG_GLOBALS) || defined(MULTIPLAYER)
 #define Options (*real_Options)
 #endif
 extern game_options  Options;

@@ -48,7 +48,11 @@
 #include "unicode.h"
 #include "unwind.h"
 
+#ifdef MULTIPLAYER
+ShoppingList *real_shopping_list = nullptr;
+#else
 ShoppingList shopping_list;
+#endif
 
 // Hack to make the cost of certain items (consumables) scale more severely with
 // depth. Currently applies to all potions, scrolls, and wands. I have set this

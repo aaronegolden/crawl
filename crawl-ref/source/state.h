@@ -259,7 +259,7 @@ public:
     friend class mon_acting;
 };
 
-#ifdef DEBUG_GLOBALS
+#if defined(DEBUG_GLOBALS) || defined(MULTIPLAYER)
 #define crawl_state (*real_crawl_state)
 #endif
 extern game_state crawl_state;

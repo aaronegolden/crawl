@@ -12,7 +12,11 @@
 #include "coord.h"
 #include "libutil.h" // erase_val
 
+#ifdef MULTIPLAYER
+dgn_event_dispatcher *real_dungeon_events = nullptr;
+#else
 dgn_event_dispatcher dungeon_events;
+#endif
 
 void dgn_event_dispatcher::clear()
 {

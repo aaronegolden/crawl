@@ -25,7 +25,12 @@ struct companion
     companion(const monster& m);
 };
 
+#ifdef MULTIPLAYER
+extern map<mid_t, companion> *real_companion_list;
+#define companion_list (*real_companion_list)
+#else
 extern map<mid_t, companion> companion_list;
+#endif
 
 enum apostle_state
 {
@@ -58,7 +63,12 @@ struct apostle_data
 
 // List of currently recruited apostles for a Beogh worshipper
 // Slot 0 is reserved for potential recruits. Recruited apostles are slots 1-3
+#ifdef MULTIPLAYER
+extern vector<apostle_data> *real_apostles;
+#define apostles (*real_apostles)
+#else
 extern vector<apostle_data> apostles;
+#endif
 
 #define BEOGH_CHALLENGE_PROGRESS_KEY "beogh_challenge_progress"
 #define BEOGH_RES_PIETY_NEEDED_KEY "beogh_resurrection_piety_needed"
@@ -85,7 +95,12 @@ struct xom_guardian_data
 };
 
 // List of currently assigned Xom guardians (if any)
+#ifdef MULTIPLAYER
+extern vector<xom_guardian_data> *real_xom_guardians;
+#define xom_guardians (*real_xom_guardians)
+#else
 extern vector<xom_guardian_data> xom_guardians;
+#endif
 
 void init_companions();
 void add_companion(monster* mons);

@@ -325,6 +325,9 @@ private:
     void new_level();
 };
 
+#ifdef MULTIPLAYER
+#define StashTrack (*real_StashTrack)
+#endif
 extern StashTracker StashTrack;
 
 bool is_stash(const coord_def& c);

@@ -42,7 +42,11 @@
 #include "terrain.h"
 #include "tilepick.h"
 
+#ifdef MULTIPLAYER
+map<mid_t, companion> *real_companion_list = nullptr;
+#else
 map<mid_t, companion> companion_list;
+#endif
 
 companion::companion(const monster& m)
     : mons(follower(m)), level(level_id::current()), timestamp(you.elapsed_time)
@@ -334,7 +338,11 @@ void fixup_bad_priest_monster(monster &mons)
 
 // Apostle 0 is not yet recruited
 const int FIRST_RECRUITED_APOSTLE = 1;
+#ifdef MULTIPLAYER
+vector<apostle_data> *real_apostles = nullptr;
+#else
 vector<apostle_data> apostles;
+#endif
 
 apostle_data::apostle_data(const monster& m) : state(STATE_ALIVE),
     corpse_location(level_id::current()), vengeance_bonus(0)
@@ -1199,7 +1207,11 @@ string apostle_short_description(int slot)
     return str;
 }
 
+#ifdef MULTIPLAYER
+vector<xom_guardian_data> *real_xom_guardians = nullptr;
+#else
 vector<xom_guardian_data> xom_guardians;
+#endif
 
 xom_guardian_data::xom_guardian_data(const monster& m) : respawn_timer(0),
     lives_remaining(7)

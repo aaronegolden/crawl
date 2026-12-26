@@ -168,6 +168,9 @@ public:
     }
 };
 
+#ifdef MULTIPLAYER
+#define crawl_view (*real_crawl_view)
+#endif
 extern crawl_view_geometry crawl_view;
 
 static inline coord_def view2grid(const coord_def &pos)

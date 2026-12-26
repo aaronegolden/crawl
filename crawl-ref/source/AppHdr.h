@@ -47,6 +47,10 @@ static inline double pow(int x, double y) { return std::pow((double)x, y); }
 //
 // #define DEBUG_GLOBALS
 
+#ifdef USE_TILE_WEB
+#define MULTIPLAYER
+#endif
+
 //
 // Define 'UNIX' if the target OS is UNIX-like.
 // Unknown OSes are assumed to be here.

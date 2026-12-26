@@ -69,7 +69,7 @@ struct crawl_tile_environment
     std::vector<std::string> names;
 };
 
-#ifdef DEBUG_GLOBALS
+#if defined(DEBUG_GLOBALS) || defined(MULTIPLAYER)
 #define tile_env (*real_tile_env)
 #endif
 extern struct crawl_tile_environment tile_env;

@@ -56,6 +56,7 @@
 #ifdef DGL_SIMPLE_MESSAGING
 #include "dgl-message.h"
 #endif
+#include "dgn-event.h"
 #include "dgn-overview.h"
 #include "directn.h"
 #include "dlua.h"
@@ -161,11 +162,14 @@
 // Globals whose construction/destruction order needs to be managed
 // ----------------------------------------------------------------------
 
-#ifdef DEBUG_GLOBALS
+#if defined(DEBUG_GLOBALS) || defined(MULTIPLAYER)
 CLua clua;
-CLua dlua;
 #else
 CLua clua(true);
+#endif
+#ifdef DEBUG_GLOBALS
+CLua dlua;
+#else
 CLua dlua(false);      // Lua interpreter for the dungeon builder.
 #endif
 crawl_environment env; // Requires dlua.
@@ -259,6 +263,23 @@ int main(int argc, char *argv[])
     real_dlua = new CLua(false);
     real_crawl_state = new game_state();
     real_env = new crawl_environment();
+    real_tile_env = new crawl_tile_environment();
+#elif defined(MULTIPLAYER)
+    real_Options = new game_options();
+    real_you = new player();
+    real_clua = new CLua(true);
+    real_crawl_state = new game_state();
+    real_env = new crawl_environment();
+    real_tile_env = new crawl_tile_environment();
+    real_crawl_view = new crawl_view_geometry();
+    real_travel_cache = new TravelCache();
+    real_StashTrack = new StashTracker();
+    real_mcache = new mcache_manager();
+    real_dungeon_events = new dgn_event_dispatcher();
+    real_shopping_list = new ShoppingList();
+    real_companion_list = new map<mid_t, companion>();
+    real_apostles = new vector<apostle_data>();
+    real_xom_guardians = new vector<xom_guardian_data>();
 #endif
     // do this explicitly so that static initialization order woes can be
     // ignored.

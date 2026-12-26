@@ -141,7 +141,7 @@ enum player_trigger_type
 };
 
 // needed for assert in is_player()
-#ifdef DEBUG_GLOBALS
+#if defined(DEBUG_GLOBALS) || defined(MULTIPLAYER)
 #define you (*real_you)
 #endif
 extern player you;
@@ -718,7 +718,7 @@ public:
     int get_max_xl() const;
     bool is_player() const override
     {
-#ifndef DEBUG_GLOBALS
+#if !defined(DEBUG_GLOBALS) && !defined(MULTIPLAYER)
         ASSERT(this == (actor*)&you); // there can be only one
 #endif
         return true;

@@ -238,7 +238,7 @@ private:
 };
 
 // Defined in main.cc
-#ifdef DEBUG_GLOBALS
+#if defined(DEBUG_GLOBALS) || defined(MULTIPLAYER)
 #define clua (*real_clua)
 #endif
 extern CLua clua;
