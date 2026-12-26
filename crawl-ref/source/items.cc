@@ -1059,15 +1059,16 @@ void pickup_menu(int item_link)
         // Moving the item might destroy it, in which case we can't
         // rely on the link.
         short next;
-        for (int j = item_link; j != NON_ITEM; j = next)
+        for (int j = env.igrid(you.pos()); j != NON_ITEM; j = next)
         {
             next = env.item[j].link;
-            if (&env.item[j] == sel.item)
+            if (&env.item[j] == sel.item && env.item[j].defined()
+                && env.item[j].pos == you.pos())
             {
                 if (j == item_link)
                     item_link = next;
 
-                int num_to_take = sel.quantity;
+                int num_to_take = min(sel.quantity, (int)env.item[j].quantity);
                 const bool take_all = (num_to_take == env.item[j].quantity);
                 iflags_t oldflags = env.item[j].flags;
                 clear_item_pickup_flags(env.item[j]);
@@ -1515,6 +1516,13 @@ void pickup(bool partial_quantity)
 
             if (keyin == 'y' || keyin == 'a')
             {
+                // Re-verify item is still at our feet (a teammate may have
+                // picked it up while we were answering the prompt).
+                if (!env.item[o].defined() || env.item[o].pos != you.pos())
+                {
+                    o = env.igrid(you.pos());
+                    continue;
+                }
                 int num_to_take = env.item[o].quantity;
                 const iflags_t old_flags(env.item[o].flags);
                 clear_item_pickup_flags(env.item[o]);

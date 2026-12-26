@@ -3822,7 +3822,16 @@ static bool _do_feat_action(const coord_def &pos, const command_type action)
     {
     case CMD_GO_UPSTAIRS:
     case CMD_GO_DOWNSTAIRS:
+#ifdef MULTIPLAYER
+        // A teammate may have swapped positions with us while the popup was open.
+        if (pos != you.pos())
+        {
+            mpr("You are no longer standing there.");
+            return true;
+        }
+#else
         ASSERT(pos == you.pos());
+#endif
         process_command(action, crawl_state.prev_cmd);
         return false;
     case CMD_MAP_PREV_LEVEL:
@@ -3838,9 +3847,23 @@ static bool _do_feat_action(const coord_def &pos, const command_type action)
         break;
     }
     case CMD_OPEN_DOOR:
+#ifdef MULTIPLAYER
+        if (!adjacent(pos, you.pos()))
+        {
+            mpr("You are no longer next to that door.");
+            return true;
+        }
+#endif
         open_door_action(pos - you.pos());
         return false;
     case CMD_CLOSE_DOOR:
+#ifdef MULTIPLAYER
+        if (!adjacent(pos, you.pos()))
+        {
+            mpr("You are no longer next to that door.");
+            return true;
+        }
+#endif
         close_door_action(pos - you.pos());
         return false;
     default:

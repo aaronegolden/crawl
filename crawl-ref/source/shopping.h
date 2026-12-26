@@ -67,6 +67,9 @@ struct shop_struct
     FixedVector<uint8_t, 3> keeper_name;
 
     vector<item_def> stock;
+#ifdef MULTIPLAYER
+    uint64_t stock_version = 0;
+#endif
 #if TAG_MAJOR_VERSION == 34
     uint8_t num; // used in a save compat hack
 #endif

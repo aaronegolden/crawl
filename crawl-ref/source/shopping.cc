@@ -904,6 +904,9 @@ static bool _purchase(shop_struct& shop, const level_pos& pos, int index,
 {
     item_def item = shop.stock[index]; // intentional copy
     shop.stock.erase(shop.stock.begin() + index);
+#ifdef MULTIPLAYER
+    shop.stock_version++;
+#endif
 
     // Remove from shopping list if it's unique
     // (i.e., if the shop has multiple scrolls of
@@ -995,6 +998,10 @@ class ShopMenu : public InvMenu
     shopping_order order = ORDER_DEFAULT;
     level_pos pos;
     bool can_purchase;
+#ifdef MULTIPLAYER
+    uint64_t menu_stock_version = 0;
+    bool sync_stock_if_changed();
+#endif
 
     int outside_items;
     vector<int> bought_indices;
@@ -1108,6 +1115,9 @@ ShopMenu::ShopMenu(shop_struct& _shop, const level_pos& _pos, bool _can_purchase
 
 void ShopMenu::init_entries()
 {
+#ifdef MULTIPLAYER
+    menu_stock_version = shop.stock_version;
+#endif
     menu_letter ckey = 'a';
     for (item_def& item : shop.stock)
     {
@@ -1274,6 +1284,10 @@ void ShopMenu::update_help()
 void ShopMenu::purchase_selected()
 {
     no_excursions sanity;
+#ifdef MULTIPLAYER
+    if (sync_stock_if_changed())
+        return;
+#endif
 
     bool buying_from_list = false;
     vector<MenuEntry*> selected = selected_entries();
@@ -1311,6 +1325,18 @@ void ShopMenu::purchase_selected()
             return;
         }
     }
+#ifdef MULTIPLAYER
+    // Snapshot selected items before yesno() in case a teammate modifies
+    // shop.stock while we answer the confirmation prompt.
+    struct WantedShopItem { item_def item; int price; };
+    vector<WantedShopItem> wanted_items;
+    const uint64_t pre_prompt_ver = shop.stock_version;
+    for (auto entry : selected)
+    {
+        auto* se = dynamic_cast<ShopEntry*>(entry);
+        wanted_items.push_back({*se->item, se->cost});
+    }
+#endif
     more = formatted_string::parse_string(make_stringf(
                "<%s>Purchase items%s for %d gold? %s (%s/N)</%s>\n",
                col.c_str(),
@@ -1327,6 +1353,16 @@ void ShopMenu::purchase_selected()
         update_more();
         return;
     }
+#ifdef MULTIPLAYER
+    // Re-validate shop still exists and handle concurrent stock edits cleanly.
+    shop_struct* live_shop = shop_at(pos.pos);
+    if (!live_shop || live_shop != &shop)
+    {
+        clear();
+        update_menu(true);
+        return;
+    }
+#endif
     sort(begin(selected), end(selected),
          [](MenuEntry* a, MenuEntry* b)
          {
@@ -1343,12 +1379,53 @@ void ShopMenu::purchase_selected()
     bool use_voucher = false;
     int voucher_value = too_expensive ? max_cost(buying_from_list) : 0;
 
+#ifdef MULTIPLAYER
+    if (shop.stock_version != pre_prompt_ver)
+    {
+        // A teammate bought something from this shop while we confirmed;
+        // match each wanted item by value against the current stock.
+        for (const auto& w : wanted_items)
+        {
+            int found_idx = -1;
+            for (int idx = (int)shop.stock.size() - 1; idx >= 0; --idx)
+            {
+                const item_def& st = shop.stock[idx];
+                if (st.base_type == w.item.base_type
+                    && st.sub_type == w.item.sub_type
+                    && st.plus == w.item.plus
+                    && st.plus2 == w.item.plus2
+                    && st.quantity == w.item.quantity
+                    && st.special == w.item.special)
+                {
+                    found_idx = idx;
+                    break;
+                }
+            }
+            if (found_idx < 0)
+                continue;
+            const int price = w.price;
+            if (price > you.gold && price != voucher_value)
+                continue;
+            use_voucher = (price == voucher_value);
+            if (use_voucher)
+                voucher_value = 0;
+            const int quant = shop.stock[found_idx].quantity;
+            if (!_purchase(shop, pos, found_idx, price, use_voucher))
+                outside_items += quant;
+            bought_indices.push_back(found_idx);
+            bought_something = true;
+        }
+    }
+    else
+#endif
     // Will iterate backwards through the shop (because of the earlier sort).
     // This means we can erase() from shop.stock (since it only invalidates
     // pointers to later elements), but nothing else.
     for (auto entry : selected)
     {
         const int i = static_cast<item_def*>(entry->data) - shop.stock.data();
+        if (i < 0 || i >= (int)shop.stock.size())
+            continue;
         item_def& item(shop.stock[i]);
         const int price = dynamic_cast<ShopEntry*>(entry)->cost;
         // Can happen if the price changes due to id status
@@ -1435,8 +1512,35 @@ void ShopMenu::resort()
         items[i]->hotkeys[0] = index_to_letter(i);
 }
 
+#ifdef MULTIPLAYER
+bool ShopMenu::sync_stock_if_changed()
+{
+    shop_struct* live_shop = shop_at(pos.pos);
+    if (!live_shop || live_shop != &shop)
+    {
+        clear();
+        update_menu(true);
+        return true;
+    }
+    if (shop.stock_version != menu_stock_version)
+    {
+        clear();
+        init_entries();
+        resort();
+        update_help();
+        update_menu(true);
+        return true;
+    }
+    return false;
+}
+#endif
+
 bool ShopMenu::examine_index(int i)
 {
+#ifdef MULTIPLAYER
+    if (sync_stock_if_changed() || i < 0 || i >= static_cast<int>(items.size()))
+        return true;
+#endif
     ASSERT(i < static_cast<int>(items.size()));
     // A hack to make the description more useful.
     // The default copy constructor is non-const for item_def,
@@ -1498,6 +1602,10 @@ bool ShopMenu::skip_process_command(int keyin)
 
 bool ShopMenu::process_key(int keyin)
 {
+#ifdef MULTIPLAYER
+    if (sync_stock_if_changed())
+        return true;
+#endif
     switch (keyin)
     {
     case '$':

@@ -1433,7 +1433,13 @@ void direction_chooser::draw_beam(crawl_view_buffer &vbuf)
         return;
 
     // We shouldn't ever get a beam to an out-of-LOS target.
+#ifdef MULTIPLAYER
+    // A teammate may have closed a door, created fog, or moved while we aimed.
+    if (!you.see_cell(target()))
+        return;
+#else
     ASSERT(you.see_cell(target()));
+#endif
 
     // Work with a copy in order not to mangle anything.
     ray_def ray = beam;
@@ -1443,7 +1449,12 @@ void direction_chooser::draw_beam(crawl_view_buffer &vbuf)
     for (; ray.pos() != target(); ray.advance())
     {
         const coord_def p = ray.pos();
+#ifdef MULTIPLAYER
+        if (!you.see_cell(p))
+            continue;
+#else
         ASSERT(you.see_cell(p));
+#endif
 
         if (p == you.pos())
             continue;

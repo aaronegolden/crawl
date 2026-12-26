@@ -2156,6 +2156,30 @@ bool load_level(dungeon_feature_type stair_taken, load_mode_type load_mode,
     // Save position for hatches to place a marker on the destination level.
     coord_def dest_pos = you.pos();
 
+#ifdef MULTIPLAYER
+    bool mp_already_loaded = false;
+    bool mp_handled_old_save = false;
+    if (load_mode == LOAD_ENTER_LEVEL)
+    {
+        dprf("stair_taken = %s", dungeon_feature_name(stair_taken));
+        if (old_level.depth != -1 && !crawl_state.game_is_descent())
+        {
+            _grab_followers_and_expire_summons();
+            // Flush any monster resets on old_level BEFORE switching env to
+            // new_level (save_level may be skipped when a teammate stays here).
+            flush_monster_reset();
+        }
+
+        you.position.reset();
+        update_companions();
+
+        mp_already_loaded = mp_before_load_level(old_level, level_id::current(), load_mode);
+        mp_handled_old_save = true;
+    }
+
+    if (!mp_already_loaded)
+    {
+#endif
     _generic_level_reset();
 
     // We clear twice - on save and on load.
@@ -2164,7 +2188,11 @@ bool load_level(dungeon_feature_type stair_taken, load_mode_type load_mode,
         delete_all_clouds();
 
     // This block is to grab followers and save the old level to disk.
-    if (load_mode == LOAD_ENTER_LEVEL)
+    if (load_mode == LOAD_ENTER_LEVEL
+#ifdef MULTIPLAYER
+        && !mp_handled_old_save
+#endif
+        )
     {
         dprf("stair_taken = %s", dungeon_feature_name(stair_taken));
         // Not the case normally, but can happen during recovery of damaged
@@ -2251,10 +2279,20 @@ bool load_level(dungeon_feature_type stair_taken, load_mode_type load_mode,
 
         dprf("Loading old level '%s'.", level_name.c_str());
         _restore_tagged_chunk(you.save, level_name, TAG_LEVEL, "Level file is invalid.");
+#ifdef MULTIPLAYER
+        mp_purge_stale_avatars();
+#endif
         if (load_mode != LOAD_VISITOR)
             you.on_current_level = true;
         _redraw_all(); // TODO why is there a redraw call here?
     }
+#ifdef MULTIPLAYER
+    }
+    else
+    {
+        you.on_current_level = true;
+    }
+#endif
 
     const bool just_created_level = !you.level_visited(level_id::current());
 
@@ -2287,7 +2325,11 @@ bool load_level(dungeon_feature_type stair_taken, load_mode_type load_mode,
     }
 
     if (make_changes && env.elapsed_time && !just_created_level && !descent_peek
-        && stair_taken != DNGN_EXIT_ARENA)
+        && stair_taken != DNGN_EXIT_ARENA
+#ifdef MULTIPLAYER
+        && !mp_already_loaded
+#endif
+        )
     {
         update_level(you.elapsed_time - env.elapsed_time);
     }
@@ -2295,7 +2337,11 @@ bool load_level(dungeon_feature_type stair_taken, load_mode_type load_mode,
     // Apply all delayed actions, if any. TODO: logic for marshalling this is
     // kind of odd.
     // TODO: does this need make_changes?
-    if (just_created_level)
+    if (just_created_level
+#ifdef MULTIPLAYER
+        && !mp_already_loaded
+#endif
+        )
         env.dactions_done = 0;
 
     // Here's the second cloud clearing, on load (see above).
@@ -2305,7 +2351,12 @@ bool load_level(dungeon_feature_type stair_taken, load_mode_type load_mode,
         // also some things that aren't, such as bribe branch.
         catchup_dactions();
 
+#ifdef MULTIPLAYER
+        if (!mp_already_loaded)
+            delete_all_clouds();
+#else
         delete_all_clouds();
+#endif
 
         _place_player(stair_taken, return_pos, dest_pos, hatch_name);
     }
@@ -2323,7 +2374,11 @@ bool load_level(dungeon_feature_type stair_taken, load_mode_type load_mode,
             jademantle_handle_crystal_revival(true);
     }
 
-    if (just_created_level && make_changes)
+    if (just_created_level && make_changes
+#ifdef MULTIPLAYER
+        && !mp_already_loaded
+#endif
+        )
         replace_boris();
 
     if (descent_peek && just_created_level)
@@ -2360,7 +2415,11 @@ bool load_level(dungeon_feature_type stair_taken, load_mode_type load_mode,
         else
             you.time_taken = div_rand_round(you.time_taken * 3, 2);
 
-        if (just_created_level)
+        if (just_created_level
+#ifdef MULTIPLAYER
+            && !mp_already_loaded
+#endif
+            )
             run_map_epilogues();
 
         // no cross-level pursuits
@@ -2405,6 +2464,22 @@ bool load_level(dungeon_feature_type stair_taken, load_mode_type load_mode,
 
         if (just_created_level)
             delta.levels_seen++;
+
+#ifdef MULTIPLAYER
+        // In co-op, another player may have already generated or loaded this
+        // level/branch, so keep PlaceInfo's (num_visits > 0 <-> levels_seen > 0)
+        // invariant valid for each player individually.
+        if (curr_PlaceInfo.levels_seen + delta.levels_seen == 0
+            && curr_PlaceInfo.num_visits + delta.num_visits > 0)
+        {
+            delta.levels_seen++;
+        }
+        if (curr_PlaceInfo.num_visits + delta.num_visits == 0
+            && curr_PlaceInfo.levels_seen + delta.levels_seen > 0)
+        {
+            delta.num_visits++;
+        }
+#endif
 
         you.global_info += delta;
 #ifdef DEBUG_LEVEL_LOAD
@@ -2452,7 +2527,11 @@ bool load_level(dungeon_feature_type stair_taken, load_mode_type load_mode,
         curr_PlaceInfo.assert_validity();
     }
 
-    if (just_created_level && make_changes)
+    if (just_created_level && make_changes
+#ifdef MULTIPLAYER
+        && !mp_already_loaded
+#endif
+        )
     {
         you.attribute[ATTR_ABYSS_ENTOURAGE] = 0;
         gozag_count_level_gold();
@@ -2518,7 +2597,11 @@ bool load_level(dungeon_feature_type stair_taken, load_mode_type load_mode,
         }
     }
 
-    if (just_created_level && make_changes)
+    if (just_created_level && make_changes
+#ifdef MULTIPLAYER
+        && !mp_already_loaded
+#endif
+        )
         decr_zot_clock();
 
     // Initialize halos, etc.
@@ -2564,6 +2647,11 @@ bool load_level(dungeon_feature_type stair_taken, load_mode_type load_mode,
 
     if (load_mode == LOAD_RESTART_GAME)
         _fixup_transmuters();
+#endif
+
+#ifdef MULTIPLAYER
+    if (load_mode != LOAD_VISITOR)
+        mp_after_load_level(level_id::current(), stair_taken);
 #endif
 
     return just_created_level;
@@ -3406,6 +3494,7 @@ bool restore_game(const string& filename)
     }
 }
 
+#ifndef MULTIPLAYER
 static void _load_level(const level_id &level)
 {
     // Load the given level.
@@ -3414,6 +3503,7 @@ static void _load_level(const level_id &level)
 
     load_level(DNGN_STONE_STAIRS_DOWN_I, LOAD_VISITOR, level_id());
 }
+#endif
 
 // Given a level returns true if the level has been created already
 // in this game. Warning: after a game has ended, there is a phase where the
@@ -3421,6 +3511,10 @@ static void _load_level(const level_id &level)
 // is generated.
 bool is_existing_level(const level_id &level)
 {
+#ifdef MULTIPLAYER
+    if (mp_is_level_active(level))
+        return true;
+#endif
     return you.save && you.save->has_chunk(level.describe());
 }
 
@@ -3464,7 +3558,11 @@ void delete_level(const level_id &level)
 
 static bool &_get_excursions_allowed()
 {
+#ifdef MULTIPLAYER
+    static thread_local bool _allowed = true;
+#else
     static bool _allowed = true;
+#endif
     return _allowed;
 }
 
@@ -3513,6 +3611,9 @@ void level_excursion::go_to(const level_id& next)
 
         ever_changed_levels = true;
 
+#ifdef MULTIPLAYER
+        mp_excursion_go_to(original, next);
+#else
         save_level(level_id::current());
 
         // This must be set before loading a level as it redraws the map knowledge
@@ -3520,6 +3621,7 @@ void level_excursion::go_to(const level_id& next)
         you.on_current_level = (next == original);
 
         _load_level(next);
+#endif
 
         if (you.level_visited(next))
         {
