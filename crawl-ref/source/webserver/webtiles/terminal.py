@@ -86,7 +86,10 @@ class TerminalRecorder(object):
             # so, sometimes, a race condition here leads to the main process
             # reloading its config...currently some key cases are handled
             # elsewhere by a brute force delay.
-            asyncio.get_event_loop().remove_signal_handler(signal.SIGHUP)
+            try:
+                asyncio.get_event_loop().remove_signal_handler(signal.SIGHUP)
+            except RuntimeError:
+                signal.signal(signal.SIGHUP, signal.SIG_DFL)
 
             # Set window size
             cols, lines = self.get_terminal_size()

@@ -32,7 +32,8 @@ class WebtilesSocketConnection(object):
     def connect(self, primary = True):
         if not os.path.exists(self.crawl_socketpath):
             # Wait until the socket exists
-            IOLoop.current().add_timeout(time.time() + 1, self.connect)
+            IOLoop.current().add_timeout(time.time() + 0.05,
+                                         lambda: self.connect(primary))
             return
 
         self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
