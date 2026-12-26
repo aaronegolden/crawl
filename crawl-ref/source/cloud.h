@@ -17,10 +17,16 @@ struct cloud_struct
     killer_type   killer;
     mid_t         source;
     int           excl_rad;
+#ifdef MULTIPLAYER
+    int           mp_owner_pid;
+#endif
 
     cloud_struct() : pos(), type(CLOUD_NONE), decay(0), spread_rate(0),
                      whose(KC_OTHER), killer(KILL_NONE), source(MID_NOBODY),
                      excl_rad(-1)
+#ifdef MULTIPLAYER
+                     , mp_owner_pid(-1)
+#endif
     {
     }
     cloud_struct(coord_def p, cloud_type c, int d, int spread, kill_category kc,

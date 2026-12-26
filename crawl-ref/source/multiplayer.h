@@ -82,6 +82,7 @@ void mp_share_orb();
 void mp_share_item_id(object_class_type base_type, int sub_type);
 void mp_share_level_visited(const level_id& level);
 bool mp_party_has_orb();
+bool mp_monster_should_goldify(const monster& mons);
 
 // Broadcast messaging
 void mp_broadcast_message(const string& msg, int exclude_pid = -1);
