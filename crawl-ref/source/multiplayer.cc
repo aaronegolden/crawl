@@ -946,6 +946,269 @@ void mp_check_pending_death()
     }
 }
 
+bool mp_is_level_shared(const level_id& lid)
+{
+    auto it = g_levels.find(lid);
+    if (it == g_levels.end())
+        return false;
+    return it->second->players_present.size() > 1;
+}
+
+bool mp_is_level_active(const level_id& lid)
+{
+    return g_mp_initialized && g_levels.count(lid) > 0;
+}
+
+void mp_excursion_go_to(const level_id& original, const level_id& next)
+{
+    if (!g_mp_initialized)
+        return;
+
+    MPPlayer& me = *g_players[tl_my_pid];
+    const level_id cur = level_id::current();
+
+    if (next == original)
+    {
+        // Returning from excursion to our real live level!
+        if (me.in_excursion)
+        {
+            if (cur.is_valid() && cur != original && !g_levels.count(cur)
+                && g_shared_save && you.level_visited(cur))
+            {
+                save_level(cur);
+            }
+            me.in_excursion = false;
+            me.excursion_level = level_id();
+        }
+        you.where_are_you = original.branch;
+        you.depth = original.depth;
+        you.on_current_level = true;
+
+        auto it = g_levels.find(me.current_level);
+        if (it != g_levels.end())
+        {
+            MPActiveLevel& lvl = *it->second;
+            real_env = lvl.lvl_env.get();
+            real_tile_env = lvl.lvl_tile_env.get();
+            real_dungeon_events = lvl.lvl_dungeon_events.get();
+            mp_set_globallos(lvl.globallos);
+
+            // Remove our avatar (if placed while we yielded during X-view)
+            coord_def synced_pos;
+            if (_find_avatar_in_env(*lvl.lvl_env, me.id))
+            {
+                _remove_avatar_from_env(*lvl.lvl_env, me.id, &synced_pos);
+                if (in_bounds(synced_pos) && me.p_you->pos() != synced_pos)
+                    me.p_you->position = synced_pos;
+            }
+            if (lvl.view_owner_pid != me.id)
+            {
+                if (lvl.view_owner_pid != -1)
+                {
+                    MPPlayer& prev_owner = *g_players[lvl.view_owner_pid];
+                    _get_level_view(prev_owner, me.current_level)
+                        .swap_out(*lvl.lvl_env);
+                }
+                _get_level_view(me, me.current_level)
+                    .swap_in(*lvl.lvl_env);
+                lvl.view_owner_pid = me.id;
+            }
+        }
+        return;
+    }
+
+    // Leaving our live level (or previous excursion level) into an isolated
+    // excursion scratch env so we NEVER clobber live shared levels!
+    if (!me.in_excursion)
+    {
+        auto it = g_levels.find(me.current_level);
+        if (it != g_levels.end())
+        {
+            MPActiveLevel& orig_lvl = *it->second;
+            if (orig_lvl.view_owner_pid == me.id)
+            {
+                _get_level_view(me, me.current_level)
+                    .swap_out(*orig_lvl.lvl_env);
+                orig_lvl.view_owner_pid = -1;
+            }
+        }
+        if (!me.excursion_env)
+        {
+            me.excursion_env = make_unique<crawl_environment>();
+            me.excursion_env->level_map_ids.init(INVALID_MAP_INDEX);
+            me.excursion_tile_env = make_unique<crawl_tile_environment>();
+            me.excursion_dungeon_events = make_unique<dgn_event_dispatcher>();
+            me.excursion_globallos = mp_create_globallos();
+        }
+    }
+    else if (cur.is_valid() && cur != original && !g_levels.count(cur)
+             && g_shared_save && you.level_visited(cur))
+    {
+        save_level(cur);
+    }
+
+    // If `next` is currently live on another player's floor, flush a fresh
+    // snapshot of it to g_shared_save so LOAD_VISITOR sees up-to-date data.
+    auto live_it = g_levels.find(next);
+    if (live_it != g_levels.end() && g_shared_save && !live_it->second->players_present.empty())
+    {
+        int owner_pid = *live_it->second->players_present.begin();
+        MPContextGuard ctx(owner_pid);
+        save_level(next);
+    }
+
+    me.in_excursion = true;
+    me.excursion_level = next;
+    real_env = me.excursion_env.get();
+    real_tile_env = me.excursion_tile_env.get();
+    real_dungeon_events = me.excursion_dungeon_events.get();
+    mp_set_globallos(me.excursion_globallos);
+
+    you.where_are_you = next.branch;
+    you.depth = next.depth;
+    you.on_current_level = false;
+
+    load_level(DNGN_STONE_STAIRS_DOWN_I, LOAD_VISITOR, level_id());
+}
+
+bool mp_before_load_level(const level_id& old_level, const level_id& new_level,
+                          load_mode_type load_mode)
+{
+    if (!g_mp_initialized || load_mode == LOAD_VISITOR)
+        return false;
+
+    MPPlayer& me = *g_players[tl_my_pid];
+
+    // 1. Leave old_level if we were on one
+    if (old_level.is_valid() && g_levels.count(old_level))
+    {
+        MPActiveLevel& old_lvl = *g_levels[old_level];
+        if (old_lvl.view_owner_pid == me.id)
+        {
+            _get_level_view(me, old_level)
+                .swap_out(*old_lvl.lvl_env);
+            old_lvl.view_owner_pid = -1;
+        }
+        old_lvl.players_present.erase(me.id);
+        _clear_player_monster_credits(old_lvl, me.id);
+        _remove_avatar_from_env(*old_lvl.lvl_env, me.id);
+
+        if (old_lvl.players_present.empty())
+        {
+            // Nobody left on old_level: save it to shared .cs package and evict!
+            _get_level_view(me, old_level)
+                .swap_in(*old_lvl.lvl_env);
+            old_lvl.view_owner_pid = me.id;
+            if (old_level != new_level && load_mode == LOAD_ENTER_LEVEL)
+            {
+                if (env.level_state & LSTATE_DELETED)
+                    delete_level(old_level);
+                else
+                    save_level(old_level);
+            }
+            _get_level_view(me, old_level)
+                .swap_out(*old_lvl.lvl_env);
+            old_lvl.view_owner_pid = -1;
+            g_levels.erase(old_level);
+        }
+        else
+        {
+            // Other players remain on old_level -> keep it live and wake them!
+            _wake_players(old_lvl.players_present, true);
+        }
+    }
+
+    // 2. Enter new_level
+    me.current_level = new_level;
+    auto it = g_levels.find(new_level);
+    if (it != g_levels.end())
+    {
+        // Level is ALREADY live in memory (another player is on it)!
+        MPActiveLevel& new_lvl = *it->second;
+        real_env = new_lvl.lvl_env.get();
+        real_tile_env = new_lvl.lvl_tile_env.get();
+        real_dungeon_events = new_lvl.lvl_dungeon_events.get();
+        mp_set_globallos(new_lvl.globallos);
+
+        if (new_lvl.view_owner_pid != -1 && new_lvl.view_owner_pid != me.id)
+        {
+            MPPlayer& prev_owner = *g_players[new_lvl.view_owner_pid];
+            _get_level_view(prev_owner, new_level)
+                .swap_out(*new_lvl.lvl_env);
+        }
+        _get_level_view(me, new_level)
+            .swap_in(*new_lvl.lvl_env);
+        new_lvl.view_owner_pid = me.id;
+        new_lvl.players_present.insert(me.id);
+        return true; // Already loaded in memory!
+    }
+
+    // Allocate fresh active level slot so load_level can load from save or generate
+    auto new_lvl = make_unique<MPActiveLevel>();
+    new_lvl->id = new_level;
+    new_lvl->lvl_env = make_unique<crawl_environment>();
+    new_lvl->lvl_env->level_map_ids.init(INVALID_MAP_INDEX);
+    new_lvl->lvl_tile_env = make_unique<crawl_tile_environment>();
+    new_lvl->lvl_dungeon_events = make_unique<dgn_event_dispatcher>();
+    new_lvl->globallos = mp_create_globallos();
+    new_lvl->players_present.insert(me.id);
+    new_lvl->view_owner_pid = me.id;
+
+    real_env = new_lvl->lvl_env.get();
+    real_tile_env = new_lvl->lvl_tile_env.get();
+    real_dungeon_events = new_lvl->lvl_dungeon_events.get();
+    mp_set_globallos(new_lvl->globallos);
+    g_levels[new_level] = std::move(new_lvl);
+    return false;
+}
+
+void mp_after_load_level(const level_id& new_level, dungeon_feature_type stair_taken)
+{
+    UNUSED(stair_taken);
+    if (!g_mp_initialized)
+        return;
+
+    MPPlayer& me = *g_players[tl_my_pid];
+    me.current_level = new_level;
+    auto it = g_levels.find(new_level);
+    if (it == g_levels.end())
+        return;
+
+    MPActiveLevel& lvl = *it->second;
+    // Sync avatars of all OTHER players on this level into env
+    for (int pid : lvl.players_present)
+    {
+        if (pid != me.id)
+            _place_or_sync_avatar(*lvl.lvl_env, *g_players[pid]);
+    }
+
+    // If our landing tile is occupied by a teammate's avatar, step to adjacent open tile
+    if (in_bounds(you.pos()) && env.mgrid(you.pos()) != NON_MONSTER)
+    {
+        monster* m = monster_at(you.pos());
+        if (m && mp_is_player_avatar(*m))
+            you.position = _find_open_spawn_pos(env, you.pos());
+    }
+
+    _wake_players(lvl.players_present, true, me.id);
+}
+
+void mp_purge_stale_avatars()
+{
+    if (!g_mp_initialized)
+        return;
+    for (int i = 0; i < MAX_MONSTERS; ++i)
+    {
+        monster& m = env.mons[i];
+        if (m.alive() && m.props.exists(MP_PLAYER_ID_KEY))
+        {
+            if (in_bounds(m.pos()) && env.mgrid(m.pos()) == m.mindex())
+                env.mgrid(m.pos()) = NON_MONSTER;
+            m.reset();
+        }
+    }
+}
+
 bool mp_is_player_avatar(const monster& mon)
 {
     return mon.props.exists(MP_PLAYER_ID_KEY);

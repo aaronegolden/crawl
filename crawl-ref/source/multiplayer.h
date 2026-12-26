@@ -48,6 +48,15 @@ void mp_reacquire_lock_after_io();
 void mp_drain_wakeup_and_redraw();
 void mp_check_pending_death();
 
+// Multi-level env cache & persistence hooks (called from files.cc / stairs.cc)
+bool mp_before_load_level(const level_id& old_level, const level_id& new_level,
+                          load_mode_type load_mode);
+void mp_after_load_level(const level_id& new_level, dungeon_feature_type stair_taken);
+bool mp_is_level_shared(const level_id& lid);
+bool mp_is_level_active(const level_id& lid);
+void mp_excursion_go_to(const level_id& original, const level_id& next);
+void mp_purge_stale_avatars();
+
 // Player avatar helpers (remote teammates represented as friendly monsters)
 bool mp_is_player_avatar(const monster& mon);
 int mp_avatar_player_id(const monster& mon);

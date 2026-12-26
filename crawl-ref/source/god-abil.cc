@@ -3764,7 +3764,15 @@ static string _gozag_shop_spec(int index)
  */
 static void _gozag_place_shop(int index)
 {
+#ifdef MULTIPLAYER
+    if (env.grid(you.pos()) != DNGN_FLOOR)
+    {
+        mpr("There isn't enough room to place a shop here.");
+        return;
+    }
+#else
     ASSERT(env.grid(you.pos()) == DNGN_FLOOR);
+#endif
     keyed_mapspec kmspec;
     kmspec.set_feat(_gozag_shop_spec(index), false);
 

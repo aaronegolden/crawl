@@ -3629,6 +3629,11 @@ bool use_talisman(item_def& talisman)
 
 void tile_item_pickup(int idx, bool part)
 {
+    if (!env.item[idx].defined() || env.item[idx].pos != you.pos())
+    {
+        mpr("That item is no longer here.");
+        return;
+    }
     if (item_is_stationary(env.item[idx]))
     {
         mpr("You can't pick that up.");
@@ -3642,6 +3647,11 @@ void tile_item_pickup(int idx, bool part)
         if (quantity < 1)
         {
             canned_msg(MSG_OK);
+            return;
+        }
+        if (!env.item[idx].defined() || env.item[idx].pos != you.pos())
+        {
+            mpr("That item is no longer here.");
             return;
         }
         if (quantity > env.item[idx].quantity)
