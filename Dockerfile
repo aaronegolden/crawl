@@ -59,7 +59,7 @@ RUN chmod +x ./crawl ./util/webtiles-init-player.sh \
     && ./webserver/venv/bin/pip install --no-cache-dir -r ./webserver/requirements/base.py3.txt \
     && ln -s /data/saves ./saves \
     && ln -s /data/rcs ./rcs \
-    && printf 'password_db: /data/db/passwd.db3\nsettings_db: /data/db/user_settings.db3\n' > ./webserver/config.yml
+    && printf 'password_db: /data/db/passwd.db3\nsettings_db: /data/db/user_settings.db3\ncrypt_algorithm: "6"\ncrypt_salt_length: 16\n' > ./webserver/config.yml
 
 RUN printf '#!/bin/sh\nset -e\nmkdir -p /data/saves /data/rcs/running /data/rcs/ttyrecs /data/db\nexec /app/crawl-ref/source/webserver/venv/bin/python /app/crawl-ref/source/webserver/server.py --no-daemon --no-pidfile --logfile - "$@"\n' > /usr/local/bin/docker-entrypoint.sh \
     && chmod +x /usr/local/bin/docker-entrypoint.sh

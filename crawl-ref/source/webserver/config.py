@@ -392,11 +392,11 @@ smtp_from_addr = "noreply@crawl.example.org" # The address from which automated
 # the password itself as the salt; this is necessary for compatibility with
 # dgamelaunch, but should be avoided if possible because it leaks the first
 # two characters of the password's plaintext.
-# crypt_algorithm = "broken"
+crypt_algorithm = "6"
 
 # The length of the salt string to use. If crypt_algorithm is false, this
 # setting is ignored and the salt is two characters.
-# crypt_salt_length = 16
+crypt_salt_length = 16
 
 # login_token_lifetime = 7 # Days
 
