@@ -1280,10 +1280,12 @@ function (exports, $, key_conversion, chat, comm) {
 
     function make_join_link(data)
     {
-        if (data.username.startsWith("[account hold]") ||
-            (current_user && current_user.toLowerCase() === data.username.toLowerCase()))
+        if (data.username.startsWith("[account hold]"))
             return "";
-        return "<a href='#join-" + data.username + "'>Join</a>";
+        var watch = "<a href='#watch-" + data.username + "'>Watch</a>";
+        if (current_user && current_user.toLowerCase() === data.username.toLowerCase())
+            return "";
+        return watch + " &middot; <a href='#join-" + data.username + "'>Join</a>";
     }
 
     function format_duration(seconds)
