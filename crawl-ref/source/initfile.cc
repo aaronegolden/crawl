@@ -288,6 +288,12 @@ const vector<GameOption*> game_options::build_options_list()
 #else
         false;
 #endif
+    const bool USING_WEBTILES =
+#if defined(USE_TILE_WEB)
+        true;
+#else
+        false;
+#endif
     const bool USING_UNIX =
 #if defined(UNIX)
         true;
@@ -525,7 +531,8 @@ const vector<GameOption*> game_options::build_options_list()
         new BoolGameOption(SIMPLE_NAME(drop_disables_autopickup), false),
         new MaybeBoolGameOption(SIMPLE_NAME(show_god_gift), maybe_bool::maybe,
             {"unid", "unident", "unidentified"}),
-        new BoolGameOption(SIMPLE_NAME(show_travel_trail), USING_DGL),
+        new BoolGameOption(SIMPLE_NAME(show_travel_trail),
+                           USING_DGL || USING_WEBTILES),
         new BoolGameOption(SIMPLE_NAME(use_fake_cursor), USING_UNIX ),
         new BoolGameOption(SIMPLE_NAME(use_fake_player_cursor), true),
         new BoolGameOption(SIMPLE_NAME(show_player_species), false),
@@ -671,9 +678,11 @@ const vector<GameOption*> game_options::build_options_list()
         new IntGameOption(SIMPLE_NAME(view_delay), DEFAULT_VIEW_DELAY, 0),
         new IntGameOption(SIMPLE_NAME(fail_severity_to_confirm), 3, -1, 5),
         new IntGameOption(SIMPLE_NAME(fail_severity_to_quiver), 3, -1, 5),
-        new IntGameOption(SIMPLE_NAME(travel_delay), USING_DGL ? -1 : 20,
+        new IntGameOption(SIMPLE_NAME(travel_delay),
+                          (USING_DGL || USING_WEBTILES) ? -1 : 20,
                           -1, 2000),
-        new IntGameOption(SIMPLE_NAME(rest_delay), USING_DGL ? -1 : 0,
+        new IntGameOption(SIMPLE_NAME(rest_delay),
+                          (USING_DGL || USING_WEBTILES) ? -1 : 0,
                           -1, 2000),
         new IntGameOption(SIMPLE_NAME(explore_delay), -1, -1, 2000),
         new IntGameOption(SIMPLE_NAME(explore_item_greed), 10, -1000, 1000),
