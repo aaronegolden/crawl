@@ -2598,6 +2598,9 @@ item_def* monster_die(monster& mons, killer_type killer,
 
     you.remove_beholder(mons);
     you.remove_fearmonger(&mons);
+#ifdef MULTIPLAYER
+    mp_on_monster_removed(mons);
+#endif
     // Uniques leave notes and milestones, so this information is already leaked.
     remove_unique_annotation(&mons);
 

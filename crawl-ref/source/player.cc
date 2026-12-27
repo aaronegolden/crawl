@@ -8738,6 +8738,13 @@ bool player::attempt_escape()
         return true;
 
     themonst = monster_by_mid(constricted_by);
+#ifdef MULTIPLAYER
+    if (!themonst || !themonst->alive())
+    {
+        clear_constricted();
+        return true;
+    }
+#endif
     ASSERT(themonst);
     escape_attempts += 1;
 
@@ -8981,13 +8988,23 @@ static string _constriction_description()
     if (you.constricted_type == CONSTRICT_MELEE)
     {
         const monster * const constrictor = monster_by_mid(you.constricted_by);
+#ifdef MULTIPLAYER
+        if (!constrictor)
+            you.clear_constricted();
+        else
+        {
+#else
         ASSERT(constrictor);
+#endif
 
         if (!cinfo.empty())
             cinfo += "\n";
 
         cinfo += make_stringf("You are being constricted by %s.",
                               constrictor->name(DESC_A).c_str());
+#ifdef MULTIPLAYER
+        }
+#endif
     }
 
     if (you.is_constricting())
@@ -8995,6 +9012,10 @@ static string _constriction_description()
         for (const auto &entry : *you.constricting)
         {
             monster *whom = monster_by_mid(entry);
+#ifdef MULTIPLAYER
+            if (!whom)
+                continue;
+#endif
             ASSERT(whom);
 
             if (whom->constricted_type != CONSTRICT_MELEE)
