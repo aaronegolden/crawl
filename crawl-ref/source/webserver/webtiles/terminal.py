@@ -99,13 +99,18 @@ class TerminalRecorder(object):
             os.close(self.errpipe_read)
             os.dup2(errpipe_write, 2)
 
-            # Make sure not to retain any files from the parent
+            # Make sure not to retain any files from the parent.
+            # Use os.closerange (close_range syscall on Linux 5.9+) so huge
+            # container RLIMIT_NOFILE values (e.g. 1073741816) don't hang.
             max_fd = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
-            for i in range(3, max_fd):
-                try:
-                    os.close(i)
-                except OSError:
-                    pass
+            try:
+                os.closerange(3, max_fd)
+            except OSError:
+                for i in range(3, min(max_fd, 65536)):
+                    try:
+                        os.close(i)
+                    except OSError:
+                        pass
 
             # And exec
             env            = dict(os.environ)
