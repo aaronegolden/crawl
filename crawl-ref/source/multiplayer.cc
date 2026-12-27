@@ -2720,4 +2720,63 @@ void mp_broadcast_message(const string& msg, int exclude_pid)
     }
 }
 
+void mp_clear_constricted_by(mid_t constrictor_mid)
+{
+    if (!g_mp_initialized || constrictor_mid == 0)
+        return;
+    for (auto& p : g_players)
+    {
+        if (p->p_you && p->p_you->constricted_by == constrictor_mid)
+            p->p_you->clear_constricted();
+    }
+}
+
+void mp_clear_constricting_target(mid_t victim_mid)
+{
+    if (!g_mp_initialized || victim_mid == 0)
+        return;
+    for (auto& p : g_players)
+    {
+        if (!p->p_you || !p->p_you->constricting)
+            continue;
+        auto* vec = p->p_you->constricting;
+        vec->erase(std::remove(vec->begin(), vec->end(), victim_mid), vec->end());
+        if (vec->empty())
+        {
+            delete vec;
+            p->p_you->constricting = nullptr;
+        }
+    }
+}
+
+void mp_on_monster_removed(monster& mons)
+{
+    if (!g_mp_initialized)
+        return;
+    const mid_t mid = mons.mid;
+    mp_clear_constricted_by(mid);
+    mp_clear_constricting_target(mid);
+
+    const int cur_pid = g_active_pid;
+    for (auto& p : g_players)
+    {
+        if (p->id == cur_pid || !p->p_you || !p->in_dungeon || !p->alive)
+            continue;
+        const bool has_beh = std::find(p->p_you->beholders.begin(),
+                                       p->p_you->beholders.end(), mid)
+                             != p->p_you->beholders.end();
+        const bool has_fear = std::find(p->p_you->fearmongers.begin(),
+                                        p->p_you->fearmongers.end(), mid)
+                              != p->p_you->fearmongers.end();
+        if (has_beh || has_fear)
+        {
+            MPContextGuard ctx(p->id);
+            if (has_beh)
+                you.remove_beholder(mons);
+            if (has_fear)
+                you.remove_fearmonger(&mons);
+        }
+    }
+}
+
 #endif // MULTIPLAYER

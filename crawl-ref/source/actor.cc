@@ -20,6 +20,9 @@
 #include "los.h"
 #include "losglobal.h"
 #include "message.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "mon-behv.h"
 #include "mon-death.h"
 #include "mon-util.h"
@@ -451,6 +454,10 @@ void actor::clear_constricted()
 void actor::end_constriction(mid_t whom, bool intentional, bool quiet,
                              const string& escape_verb)
 {
+#ifdef MULTIPLAYER
+    if (whom == MID_PLAYER && is_monster())
+        mp_clear_constricted_by(mid);
+#endif
     actor *const constrictee = actor_by_mid(whom);
 
     if (!constrictee)
@@ -578,6 +585,10 @@ void actor::stop_directly_constricting_all(bool entangling_only)
 
 void actor::stop_being_constricted(bool quiet, const string& escape_verb)
 {
+#ifdef MULTIPLAYER
+    if (constricted_by == MID_PLAYER && is_monster())
+        mp_clear_constricting_target(mid);
+#endif
     // Make sure we are actually being constricted.
     actor* const constrictor = actor_by_mid(constricted_by);
 

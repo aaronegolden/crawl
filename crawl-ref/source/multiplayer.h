@@ -103,6 +103,11 @@ bool mp_monster_should_goldify(const monster& mons);
 void mp_notify_player_died(kill_method_type kill_type, const string& killer_name);
 void mp_broadcast_message(const string& msg, int exclude_pid = -1);
 
+// Per-monster cleanup across all players (constriction, beholders, fearmongers)
+void mp_clear_constricted_by(mid_t constrictor_mid);
+void mp_clear_constricting_target(mid_t victim_mid);
+void mp_on_monster_removed(monster& mons);
+
 // Guest entry point for main game loop (implemented in main.cc)
 void mp_run_guest_game_loop();
 
