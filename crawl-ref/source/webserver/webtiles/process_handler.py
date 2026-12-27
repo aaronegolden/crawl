@@ -1067,6 +1067,45 @@ class CrawlProcessHandler(CrawlProcessHandlerBase):
         super(CrawlProcessHandler, self).handle_process_end()
 
 
+    def update_watcher_description(self):
+        player_url_template = config.get('player_url')
+
+        def wrap_name(watcher, is_player=False):
+            class_type = 'player' if is_player else 'watcher'
+            if player_url_template is None:
+                return "<span class='{0}'>{1}</span>".format(class_type, watcher)
+            player_url = player_url_template.replace("%s", watcher.lower())
+            return "<a href='{0}' target='_blank' class='{1}'>{2}</a>".format(
+                player_url, class_type, watcher)
+
+        player_name, watchers = self.get_watchers(True, True)
+        guest_names = sorted(
+            {g.username for g in list(self.guest_handlers) if g.username},
+            key=lambda s: s.lower())
+
+        watcher_names = []
+        if player_name is not None:
+            watcher_names.append(wrap_name(player_name, True))
+        for gn in guest_names:
+            if gn != player_name:
+                watcher_names.append(wrap_name(gn, True))
+        watcher_names += [wrap_name(w) for w in watchers]
+
+        anon_count = len(self.get_anon())
+        s = ", ".join(watcher_names)
+        if len(watcher_names) > 0 and anon_count > 0:
+            s = s + " and %i Anon" % anon_count
+        elif anon_count > 0:
+            s = "%i Anon" % anon_count
+
+        spec_count = self.watcher_count()
+        self.send_to_all("update_spectators", count = spec_count, names = s)
+        for guest in list(self.guest_handlers):
+            guest.send_to_all("update_spectators", count = spec_count, names = s)
+
+        if config.get('dgl_mode'):
+            update_all_lobbys(self)
+
     def add_watcher(self, watcher):
         super(CrawlProcessHandler, self).add_watcher(watcher)
 
@@ -1098,7 +1137,11 @@ class CrawlProcessHandler(CrawlProcessHandlerBase):
             self.conn.send_message(utf8(msg))
 
     def handle_chat_message(self, username, text): # type: (str, str) -> None
-        super(CrawlProcessHandler, self).handle_chat_message(username, text)
+        chat_msg = ("<span class='chat_sender'>%s</span>: <span class='chat_msg'>%s</span>" %
+                    (username, xhtml_escape(text)))
+        self.send_to_all("chat", content = chat_msg)
+        for guest in list(self.guest_handlers):
+            guest.send_to_all("chat", content = chat_msg)
 
         if self.conn and self.conn.open:
             self.conn.send_message(json_encode({
@@ -1268,6 +1311,7 @@ class GuestCrawlProcessHandler(CrawlProcessHandlerBase):
                 raise
 
         self.host_process.guest_handlers.add(self)
+        self.host_process.update_watcher_description()
         self.logger.info("Guest %s joining host %s via %s.",
                          self.username, self.host_process.username, self.socketpath)
 
@@ -1341,10 +1385,15 @@ class GuestCrawlProcessHandler(CrawlProcessHandlerBase):
             self.note_activity()
             self.handle_process_message(msg, not self.queue_messages)
 
+    def handle_chat_message(self, username, text): # type: (str, str) -> None
+        self.host_process.handle_chat_message(username, text)
+
+    def update_watcher_description(self):
+        self.host_process.update_watcher_description()
+
     def _on_socket_close(self):
         self.conn = None
-        if not self.guest_handlers:
-            self.stop()
+        self.stop()
 
     def stop(self, delay=False):
         if self._stopped:
@@ -1352,6 +1401,7 @@ class GuestCrawlProcessHandler(CrawlProcessHandlerBase):
         self._stopped = True
         self.process = None
         self.host_process.guest_handlers.discard(self)
+        self.host_process.update_watcher_description()
 
         disc_msg = json_encode({
             "msg": "mp_disconnect",
