@@ -775,6 +775,8 @@ wint_t TilesFramework::await_input(bool(*has_console_input)())
         const int sock = m_sock;
         const int wakeup_fd = mp_get_wakeup_fd();
         const bool is_guest = mp_is_guest_thread();
+        if (!is_guest && mp_host_seen_hups())
+            return 0;
         maxfd = max(sock, wakeup_fd);
 #endif
         FD_ZERO(&fds);
@@ -797,17 +799,24 @@ wint_t TilesFramework::await_input(bool(*has_console_input)())
             if (has_console_input())
                 return 0;
 #ifdef MULTIPLAYER
+            if (!is_guest && mp_host_seen_hups())
+                return 0;
             mp_release_lock_for_io();
-#endif
+            result = pselect(maxfd + 1, &fds, nullptr, nullptr, nullptr,
+                             is_guest ? nullptr : &saved_sig_mask.old);
+            mp_reacquire_lock_after_io();
+#else
             result = pselect(maxfd + 1, &fds, nullptr, nullptr, nullptr,
                              &saved_sig_mask.old);
-#ifdef MULTIPLAYER
-            mp_reacquire_lock_after_io();
 #endif
         }
 
         if (has_console_input())
             return 0;
+#ifdef MULTIPLAYER
+        if (!is_guest && mp_host_seen_hups())
+            return 0;
+#endif
         if (result == -1 && errno == EINTR || result == 0)
             continue;
         if (result > 0)
@@ -839,6 +848,9 @@ wint_t TilesFramework::await_input(bool(*has_console_input)())
 #ifdef MULTIPLAYER
 bool TilesFramework::mp_wait_for_control_or_wakeup()
 {
+    if (mp_host_seen_hups())
+        return false;
+
     const int sock = m_sock;
     const int wakeup_fd = mp_get_wakeup_fd();
     if (sock < 0 && wakeup_fd < 0)
@@ -871,12 +883,16 @@ bool TilesFramework::mp_wait_for_control_or_wakeup()
     {
         save_signal_mask saved_sig_mask;
         pthread_sigmask(SIG_BLOCK, &signals_to_wait_for, nullptr);
+        if (mp_host_seen_hups())
+            return false;
         mp_release_lock_for_io();
         result = pselect(maxfd + 1, &fds, nullptr, nullptr, nullptr,
                          &saved_sig_mask.old);
         mp_reacquire_lock_after_io();
     }
 
+    if (mp_host_seen_hups())
+        return false;
     if (result == -1 && errno == EINTR)
         return true;
     if (result < 0)

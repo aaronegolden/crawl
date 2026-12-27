@@ -34,6 +34,8 @@ class monster;
 void mp_init_host();
 void mp_host_entered_dungeon();
 void mp_shutdown();
+bool mp_mark_host_hangup();
+bool mp_host_seen_hups();
 
 // Current thread / player queries
 int mp_current_player_id();
