@@ -4,6 +4,9 @@
 **/
 
 #include "AppHdr.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 
 #include "message.h"
 
@@ -2008,6 +2011,12 @@ static bool _pre_more()
 
     if (!crawl_state.show_more_prompt || msg::_suppressed())
         return true;
+
+#ifdef MULTIPLAYER
+    // Never block in more() when running inside another player's context guard.
+    if (mp_in_foreign_context())
+        return true;
+#endif
 
     return false;
 }
