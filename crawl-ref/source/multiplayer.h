@@ -39,6 +39,7 @@ void mp_shutdown();
 int mp_current_player_id();
 bool mp_is_guest_thread();
 bool mp_is_active_multiplayer();
+bool mp_in_foreign_context();
 string mp_current_player_name();
 
 // Cooperative lock handoff around blocking socket I/O

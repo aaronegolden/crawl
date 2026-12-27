@@ -169,6 +169,10 @@ struct MPPlayer
     kill_method_type pending_death_cause = KILLED_BY_MONSTER;
     string pending_death_source;
 
+    // Shared XP earned by teammates, applied safely on this player's own thread
+    // so level-up --more-- and stat-gain prompts never run on another thread!
+    vector<pair<int, xp_tracking_type>> pending_shared_exp;
+
     // Per-player owned globals
     player* p_you = nullptr;
     game_options* p_options = nullptr;
@@ -600,18 +604,29 @@ static void _mp_switch_to(int target_pid)
 class MPContextGuard
 {
 public:
-    explicit MPContextGuard(int target_pid) : prev_pid(g_active_pid)
+    explicit MPContextGuard(int target_pid)
+        : prev_pid(g_active_pid), prev_show_more(true), changed_more(false)
     {
         if (target_pid != prev_pid)
             _mp_switch_to(target_pid);
+        if (g_active_pid != tl_my_pid && real_crawl_state)
+        {
+            prev_show_more = crawl_state.show_more_prompt;
+            crawl_state.show_more_prompt = false;
+            changed_more = true;
+        }
     }
     ~MPContextGuard()
     {
+        if (changed_more && real_crawl_state)
+            crawl_state.show_more_prompt = prev_show_more;
         if (g_active_pid != prev_pid)
             _mp_switch_to(prev_pid);
     }
 private:
     int prev_pid;
+    bool prev_show_more;
+    bool changed_more;
 };
 
 static vector<int> _active_players_on_level(const MPActiveLevel& lvl)
@@ -763,7 +778,25 @@ static void _guest_thread_main(int pid)
     crawl_state.type = GAME_TYPE_NORMAL;
     crawl_state.show_more_prompt = true;
     clua.init_libraries();
+    {
+        // Load Lua builtins (clua/autofight.lua, automagic.lua, stash.lua,
+        // delays.lua, kills.lua), default options, and the guest's own rcfile.
+        string guest_rc;
+        if (!SysEnv.crawl_rc.empty())
+        {
+            const string dir = get_parent_directory(SysEnv.crawl_rc);
+            guest_rc = catpath(dir, me.username + ".rc");
+        }
+        unwind_var<string> rc_guard(SysEnv.crawl_rc,
+                                    (!guest_rc.empty() && file_exists(guest_rc))
+                                        ? guest_rc : SysEnv.crawl_rc);
+        read_init_file(true);
+        Options.fixup_options();
+        Options.game.name = me.username;
+        Options.no_save = true;
+    }
     crawl_view.init_geometry();
+    tiles.resize();
 
     // Let guest choose their character species/background/weapon normally,
     // OR automatically restore their saved co-op character from the host's save!
@@ -1216,6 +1249,11 @@ bool mp_is_active_multiplayer()
     return g_mp_initialized && g_players.size() > 1;
 }
 
+bool mp_in_foreign_context()
+{
+    return g_mp_initialized && g_active_pid != tl_my_pid;
+}
+
 string mp_current_player_name()
 {
     if (!g_mp_initialized || tl_my_pid < 0 || tl_my_pid >= (int)g_players.size())
@@ -1263,6 +1301,40 @@ void mp_reacquire_lock_after_io()
     _mp_switch_to(tl_my_pid);
 }
 
+static void _apply_pending_shared_exp(MPPlayer& me)
+{
+    if (me.pending_shared_exp.empty() || !me.in_dungeon || !me.alive
+        || me.escaped || !crawl_state.game_started)
+    {
+        return;
+    }
+
+    auto pending = std::move(me.pending_shared_exp);
+    me.pending_shared_exp.clear();
+
+    unwind_bool guard(g_in_share_sync, true);
+    for (const auto& entry : pending)
+    {
+        const int experience = entry.first;
+        const xp_tracking_type xp_tracking = entry.second;
+        if (experience <= 0)
+            continue;
+        const unsigned int exp_gain = gain_exp(experience);
+        PlaceInfo delta;
+        delta.mon_kill_exp += exp_gain;
+        you.global_info += delta;
+        you.get_place_info() += delta;
+        LevelXPInfo xp_delta;
+        if (xp_tracking == XP_NON_VAULT)
+            xp_delta.non_vault_xp += exp_gain;
+        else if (xp_tracking == XP_VAULT)
+            xp_delta.vault_xp += exp_gain;
+        you.global_xp_info += xp_delta;
+        you.get_level_xp_info() += xp_delta;
+    }
+    me.needs_redraw = true;
+}
+
 void mp_drain_wakeup_and_redraw()
 {
     if (!g_mp_initialized)
@@ -1275,23 +1347,25 @@ void mp_drain_wakeup_and_redraw()
 
     mp_check_pending_death();
 
-    if (me.needs_redraw && me.in_dungeon && me.alive && crawl_state.game_started)
+    const bool safe_for_ui =
+        (tiles.get_ui_state() == UI_NORMAL || tiles.get_ui_state() == UI_INIT)
+        && !ui::has_layout()
+        && mouse_control::current_mode() == MOUSE_MODE_COMMAND;
+
+    if (safe_for_ui && !me.pending_shared_exp.empty())
+        _apply_pending_shared_exp(me);
+
+    if (me.needs_redraw && me.in_dungeon && me.alive && crawl_state.game_started
+        && safe_for_ui)
     {
-        // Defer background dungeon redraws while the player is in zoomed-out
-        // map view (X), a menu, popup, or other UI overlay so we never clobber
-        // their active UI state (e.g. getting stuck in UI_VIEW_MAP).
-        if ((tiles.get_ui_state() == UI_NORMAL || tiles.get_ui_state() == UI_INIT)
-            && !ui::has_layout())
-        {
-            me.needs_redraw = false;
-            flush_prev_message();
-            los_changed();
-            viewwindow();
-            update_screen();
-            tiles.set_need_redraw();
-            tiles.redraw();
-            tiles.flush_messages();
-        }
+        me.needs_redraw = false;
+        flush_prev_message();
+        los_changed();
+        viewwindow();
+        update_screen();
+        tiles.set_need_redraw();
+        tiles.redraw();
+        tiles.flush_messages();
     }
 }
 
@@ -1307,6 +1381,11 @@ void mp_check_pending_death()
         string src = me.pending_death_source;
         you.hp = 0;
         player_die(cause, MID_NOBODY, 0, nullptr, src.empty() ? nullptr : src.c_str());
+    }
+    if (!me.pending_shared_exp.empty() && !ui::has_layout()
+        && mouse_control::current_mode() == MOUSE_MODE_COMMAND)
+    {
+        _apply_pending_shared_exp(me);
     }
 }
 
@@ -1353,6 +1432,8 @@ void mp_handle_join_request(const string& username, const string& guest_sock_pat
                     rp.connected = false;
                     return;
                 }
+                crawl_view.init_geometry();
+                tiles.resize();
                 // Re-insert into saved level (or reload from shared save if evicted!)
                 level_id rlvl = rp.current_level;
                 if (!rlvl.is_valid()
@@ -2305,7 +2386,6 @@ void mp_share_exp(int experience, xp_tracking_type xp_tracking)
     if (!g_mp_initialized || g_in_share_sync || experience <= 0)
         return;
 
-    unwind_bool guard(g_in_share_sync, true);
     const int src_pid = tl_my_pid;
 
     for (auto& p : g_players)
@@ -2313,19 +2393,9 @@ void mp_share_exp(int experience, xp_tracking_type xp_tracking)
         if (p->id == src_pid || !p->in_dungeon || !p->alive || p->escaped)
             continue;
 
-        MPContextGuard ctx(p->id);
-        const unsigned int exp_gain = gain_exp(experience);
-        PlaceInfo delta;
-        delta.mon_kill_exp += exp_gain;
-        you.global_info += delta;
-        you.get_place_info() += delta;
-        LevelXPInfo xp_delta;
-        if (xp_tracking == XP_NON_VAULT)
-            xp_delta.non_vault_xp += exp_gain;
-        else if (xp_tracking == XP_VAULT)
-            xp_delta.vault_xp += exp_gain;
-        you.global_xp_info += xp_delta;
-        you.get_level_xp_info() += xp_delta;
+        // Defer gain_exp() to the recipient's own thread so level-up --more--
+        // and stat-gain prompts never run on the killer's thread!
+        p->pending_shared_exp.emplace_back(experience, xp_tracking);
         p->needs_redraw = true;
         _signal_wakeup(*p);
     }
