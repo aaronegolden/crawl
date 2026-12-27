@@ -465,8 +465,11 @@ NORETURN void game_ended(game_exit exit, const string &message)
         // used in tutorials
         exit = game_exit::win;
     }
-    if (crawl_state.seen_hups ||
-        (exit == game_exit::crash && !crawl_should_restart(game_exit::crash)))
+    if ((crawl_state.seen_hups
+#ifdef MULTIPLAYER
+         && !mp_is_guest_thread()
+#endif
+        ) || (exit == game_exit::crash && !crawl_should_restart(game_exit::crash)))
     {
         const int retval = exit == game_exit::crash ? 1 : 0;
         if (message.size() > 0)

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <condition_variable>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
@@ -239,6 +240,23 @@ bool g_mp_shutting_down = false;
 vector<unique_ptr<MPPlayer>> g_players;
 map<level_id, unique_ptr<MPActiveLevel>> g_levels;
 package* g_shared_save = nullptr;
+
+// Async-signal-safe host SIGHUP state (never relies on real_crawl_state,
+// which may point to a guest thread's game_state when SIGHUP arrives).
+static game_state* g_mp_host_crawl_state = nullptr;
+static int g_mp_host_wakeup_write_fd = -1;
+static volatile sig_atomic_t g_mp_seen_hups = 0;
+
+static void _mp_block_process_signals()
+{
+    sigset_t mask;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGHUP);
+    sigaddset(&mask, SIGINT);
+    sigaddset(&mask, SIGQUIT);
+    sigaddset(&mask, SIGWINCH);
+    pthread_sigmask(SIG_BLOCK, &mask, nullptr);
+}
 
 // Shared co-op party state
 int g_shared_gold = 0;
@@ -755,6 +773,7 @@ static void _sync_shared_state_to_new_player()
 
 static void _guest_thread_main(int pid)
 {
+    _mp_block_process_signals();
     tl_my_pid = pid;
 
     std::unique_lock<std::mutex> lock(g_mp_mutex);
@@ -1150,10 +1169,34 @@ void mp_init_host()
     host->scratch_globallos = mp_create_globallos();
     _init_wakeup_pipe(*host);
     tiles.m_wakeup_fd = host->wakeup_pipe[0];
+    g_mp_host_crawl_state = real_crawl_state;
+    g_mp_host_wakeup_write_fd = host->wakeup_pipe[1];
+    g_mp_seen_hups = 0;
 
     g_players.push_back(std::move(host));
     g_mp_main_lock.lock();
     g_mp_initialized = true;
+}
+
+bool mp_mark_host_hangup()
+{
+    if (!g_mp_initialized || !g_mp_host_crawl_state)
+        return false;
+    const bool already = (g_mp_seen_hups != 0);
+    g_mp_seen_hups = 1;
+    g_mp_host_crawl_state->seen_hups++;
+    if (g_mp_host_wakeup_write_fd >= 0)
+    {
+        const char b = 1;
+        const ssize_t r = write(g_mp_host_wakeup_write_fd, &b, 1);
+        UNUSED(r);
+    }
+    return already;
+}
+
+bool mp_host_seen_hups()
+{
+    return g_mp_seen_hups != 0;
 }
 
 void mp_host_entered_dungeon()
@@ -1408,6 +1451,7 @@ void mp_handle_join_request(const string& username, const string& guest_sock_pat
 
             int rpid = p->id;
             p->worker = std::thread([rpid, guest_sock_path]() {
+                _mp_block_process_signals();
                 tl_my_pid = rpid;
                 std::unique_lock<std::mutex> lock(g_mp_mutex);
                 MPPlayer& rp = *g_players[rpid];
@@ -2023,11 +2067,19 @@ void mp_host_wait_for_guests()
     tiles.flush_messages();
 
     // Keep the authoritative Crawl process running while guests keep playing!
-    while (!g_mp_shutting_down && _mp_has_connected_living_guests())
+    while (!g_mp_shutting_down && !mp_host_seen_hups() && _mp_has_connected_living_guests())
     {
         _drain_wakeup(host);
         if (!tiles.mp_wait_for_control_or_wakeup())
             break;
+    }
+
+    // If SIGHUP interrupted the dead-host wait loop while guests were still
+    // connected, save all active guests and levels before shutting down!
+    if (g_shared_save)
+    {
+        unwind_var<package*> save_guard(you.save, g_shared_save);
+        mp_save_all_guests_and_levels();
     }
 
     mp_shutdown();

@@ -16,6 +16,9 @@
 #include "colour.h"
 #include "files.h"
 #include "message.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "state.h"
 #include "stringutil.h"
 #include "tiles-build-specific.h"
@@ -688,6 +691,11 @@ void handle_hangup(int)
 
 #endif
 
+#ifdef MULTIPLAYER
+    if (mp_mark_host_hangup())
+        return;
+    if (!mp_host_seen_hups())
+#endif
     if (crawl_state.seen_hups++)
         return;
 
