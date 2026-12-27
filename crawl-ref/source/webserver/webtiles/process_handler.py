@@ -1053,6 +1053,9 @@ class CrawlProcessHandler(CrawlProcessHandlerBase):
         if self.host_ended:
             remove_in_lobbys(self)
         for guest in list(self.guest_handlers):
+            if not guest.exit_reason and self.exit_reason == "saved":
+                guest.exit_reason = "saved"
+                guest.exit_message = "Host saved and quit the co-op game. Your character was saved."
             guest.stop()
         self.guest_handlers.clear()
 

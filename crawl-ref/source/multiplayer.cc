@@ -1030,6 +1030,8 @@ static void _guest_thread_main(int pid)
     if (g_mp_shutting_down)
     {
         me.in_dungeon = false;
+        tiles.send_exit_reason("saved", "Host saved and quit the co-op game. Your character was saved.");
+        tiles.flush_messages();
         tiles.shutdown();
         return;
     }
@@ -1426,6 +1428,8 @@ void mp_handle_join_request(const string& username, const string& guest_sock_pat
                 if (g_mp_shutting_down)
                 {
                     rp.in_dungeon = false;
+                    tiles.send_exit_reason("saved", "Host saved and quit the co-op game. Your character was saved.");
+                    tiles.flush_messages();
                     tiles.shutdown();
                     return;
                 }
