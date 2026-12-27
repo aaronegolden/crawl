@@ -160,12 +160,38 @@ bool TilesFramework::initialise()
     // Init socket
     m_sock = socket(PF_UNIX, SOCK_DGRAM, 0);
     if (m_sock < 0)
+    {
+#ifdef MULTIPLAYER
+        if (mp_is_guest_thread())
+            return false;
+#endif
         die("Can't open the webtiles socket!");
+    }
     sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    strcpy(addr.sun_path, m_sock_name.c_str());
+    if (m_sock_name.size() >= sizeof(addr.sun_path))
+    {
+        close(m_sock);
+        m_sock = -1;
+#ifdef MULTIPLAYER
+        if (mp_is_guest_thread())
+            return false;
+#endif
+        die("Webtiles socket path too long (%zu >= %zu): %s",
+            m_sock_name.size(), sizeof(addr.sun_path), m_sock_name.c_str());
+    }
+    memcpy(addr.sun_path, m_sock_name.c_str(), m_sock_name.size() + 1);
     if (::bind(m_sock, (sockaddr*) &addr, sizeof(sockaddr_un)))
+    {
+        close(m_sock);
+        m_sock = -1;
+#ifdef MULTIPLAYER
+        if (mp_is_guest_thread())
+            return false;
+#endif
         die("Can't bind the webtiles socket!");
+    }
 
     int bufsize = 64 * 1024;
     if (setsockopt(m_sock, SOL_SOCKET, SO_SNDBUF, &bufsize, sizeof(bufsize)))

@@ -1301,9 +1301,11 @@ class GuestCrawlProcessHandler(CrawlProcessHandlerBase):
         if not self.host_process.conn or not self.host_process.conn.open:
             raise RuntimeError("Host process socket is not open")
 
-        safe_user = re.sub(r"[^A-Za-z0-9_.-]", "_", self.username)
-        self.socketpath = "%s.guest.%s.%d.sock" % (
-            self.host_process.socketpath, safe_user, int(time.time() * 1000))
+        sock_dir = os.path.dirname(self.host_process.socketpath)
+        self.socketpath = os.path.join(
+            sock_dir,
+            "g_%d_%d.sock" % (self.id, int(time.time() * 1000) % 1000000),
+        )
         try:
             os.unlink(self.socketpath)
         except OSError as e:
