@@ -3382,6 +3382,9 @@ item_def* monster_die(monster& mons, killer_type killer,
             // Now that Boris is dead, he can be replaced when new levels
             // are generated.
             you.unique_creatures.set(mons.type, false);
+#ifdef MULTIPLAYER
+            mp_share_unique_creature(mons.type, false);
+#endif
             you.props[KILLED_BORIS_KEY] = true;
         }
         if (mons.type == MONS_JORY && !in_transit)
@@ -3400,7 +3403,12 @@ item_def* monster_die(monster& mons, killer_type killer,
 
             // Like Boris, but regenerates immediately
             if (mons_is_mons_class(&mons, MONS_NATASHA))
+            {
                 you.unique_creatures.set(MONS_NATASHA, false);
+#ifdef MULTIPLAYER
+                mp_share_unique_creature(MONS_NATASHA, false);
+#endif
+            }
             if (!mons_reset)
                 mons_felid_revive(&mons);
         }

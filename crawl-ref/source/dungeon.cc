@@ -37,6 +37,9 @@
 #include "english.h"
 #include "fight.h"
 #include "files.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "flood-find.h"
 #include "ghost.h"
 #include "god-passive.h"
@@ -5942,6 +5945,9 @@ static void _vault_grid_glyph_mons(vault_placement &place,
                      mons_type_name(mt, DESC_THE).c_str());
                 // Force it to be generated anyway.
                 you.unique_creatures.set(mt, false);
+#ifdef MULTIPLAYER
+                mp_share_unique_creature(mt, false);
+#endif
             }
         }
 

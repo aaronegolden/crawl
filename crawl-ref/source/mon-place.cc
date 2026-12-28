@@ -32,6 +32,9 @@
 #include "libutil.h"
 #include "losglobal.h"
 #include "message.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "mon-act.h"
 #include "mon-abil.h"
 #include "mon-behv.h"
@@ -1201,7 +1204,12 @@ static monster* _place_monster_aux(const mgen_data &mg, const monster *leader,
     // this for Boris here allows for multiple Borises in the dungeon at
     // the same time. - bwr
     if (mons_is_unique(mg.cls))
+    {
         you.unique_creatures.set(mg.cls);
+#ifdef MULTIPLAYER
+        mp_share_unique_creature(mg.cls, true);
+#endif
+    }
 
     if (mons_class_flag(mg.cls, M_INVIS))
         mon->add_ench(ENCH_INVIS);

@@ -1359,7 +1359,12 @@ static void _do_lost_monsters()
     if (player_in_branch(BRANCH_PANDEMONIUM))
         for (monster_iterator mi; mi; ++mi)
             if (mons_is_unique(mi->type) && !(mi->flags & MF_TAKING_STAIRS))
+            {
                 you.unique_creatures.set(mi->type, false);
+#ifdef MULTIPLAYER
+                mp_share_unique_creature(mi->type, false);
+#endif
+            }
 }
 
 // Should be called after _grab_followers(), so that items carried by
@@ -1790,6 +1795,9 @@ bool generate_level(const level_id &l)
 
     // finally -- everything is set up, call the builder.
     dprf("Generating new level for '%s'.", level_name.c_str());
+#ifdef MULTIPLAYER
+    mp_sync_worldgen_before_builder();
+#endif
     if (!builder(true))
         return false;
 
@@ -1808,6 +1816,9 @@ bool generate_level(const level_id &l)
     const auto &level_vaults = level_vault_names();
     vault_list.insert(vault_list.end(),
                         level_vaults.begin(), level_vaults.end());
+#ifdef MULTIPLAYER
+    mp_sync_worldgen_after_builder();
+#endif
 
     // initialize env for a new level
     env.turns_on_level = 0;

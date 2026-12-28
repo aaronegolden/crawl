@@ -769,6 +769,7 @@ static void _sync_shared_state_to_new_player()
         you.chapter = CHAPTER_ESCAPING;
     for (const level_id& lid : g_shared_visited_levels)
         you.set_level_visited(lid);
+    mp_sync_worldgen_before_builder();
 }
 
 static void _guest_thread_main(int pid)
@@ -2108,6 +2109,7 @@ void mp_host_wait_for_guests()
             MPPlayer& promoted = *g_players[promoted_pid];
             {
                 MPContextGuard ctx(promoted_pid);
+                mp_sync_worldgen_before_builder();
                 mp_promote_current_player_to_primary_save(
                     pkg, _guest_save_prefix(promoted.username));
             }
@@ -2776,6 +2778,64 @@ void mp_on_monster_removed(monster& mons)
             if (has_fear)
                 you.remove_fearmonger(&mons);
         }
+    }
+}
+
+void mp_sync_worldgen_before_builder()
+{
+    if (!g_mp_initialized || g_players.empty() || !g_players[0]->p_you)
+        return;
+    const player& src = *g_players[0]->p_you;
+    if (&src == &you)
+        return;
+    you.unique_creatures = src.unique_creatures;
+    you.unique_items = src.unique_items;
+    you.uniq_map_tags = src.uniq_map_tags;
+    you.uniq_map_names = src.uniq_map_names;
+    you.uniq_map_tags_abyss = src.uniq_map_tags_abyss;
+    you.uniq_map_names_abyss = src.uniq_map_names_abyss;
+    you.vault_list = src.vault_list;
+}
+
+void mp_sync_worldgen_after_builder()
+{
+    if (!g_mp_initialized || g_players.empty())
+        return;
+    for (auto& p : g_players)
+    {
+        if (!p->p_you || p->p_you == &you)
+            continue;
+        p->p_you->unique_creatures = you.unique_creatures;
+        p->p_you->unique_items = you.unique_items;
+        p->p_you->uniq_map_tags = you.uniq_map_tags;
+        p->p_you->uniq_map_names = you.uniq_map_names;
+        p->p_you->uniq_map_tags_abyss = you.uniq_map_tags_abyss;
+        p->p_you->uniq_map_names_abyss = you.uniq_map_names_abyss;
+        p->p_you->vault_list = you.vault_list;
+    }
+}
+
+void mp_share_unique_creature(monster_type mt, bool created)
+{
+    if (!g_mp_initialized)
+        return;
+    for (auto& p : g_players)
+    {
+        if (p->p_you && p->p_you != &you)
+            p->p_you->unique_creatures.set(mt, created);
+    }
+}
+
+void mp_share_unique_item(int unrand_idx, unique_item_status_type status)
+{
+    if (!g_mp_initialized)
+        return;
+    if (unrand_idx <= UNRAND_START || unrand_idx >= UNRAND_LAST)
+        return;
+    for (auto& p : g_players)
+    {
+        if (p->p_you && p->p_you != &you)
+            p->p_you->unique_items[unrand_idx - UNRAND_START] = status;
     }
 }
 
