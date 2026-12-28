@@ -19,8 +19,10 @@
 #include "item-prop-enum.h"
 #include "kill-method-type.h"
 #include "level-id.h"
+#include "monster-type.h"
 #include "show.h"
 #include "spell-type.h"
+#include "unique-item-status-type.h"
 #include "xp-tracking-type.h"
 
 #define MP_PLAYER_ID_KEY "mp_player_id"
@@ -107,6 +109,12 @@ void mp_broadcast_message(const string& msg, int exclude_pid = -1);
 void mp_clear_constricted_by(mid_t constrictor_mid);
 void mp_clear_constricting_target(mid_t victim_mid);
 void mp_on_monster_removed(monster& mons);
+
+// Shared world-generation uniqueness state (uniques, unrandarts, vaults)
+void mp_sync_worldgen_before_builder();
+void mp_sync_worldgen_after_builder();
+void mp_share_unique_creature(monster_type mt, bool created);
+void mp_share_unique_item(int unrand_idx, unique_item_status_type status);
 
 // Guest entry point for main game loop (implemented in main.cc)
 void mp_run_guest_game_loop();

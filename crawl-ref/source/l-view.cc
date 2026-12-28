@@ -16,6 +16,9 @@
 #include "losglobal.h"
 #include "map-knowledge.h"
 #include "mon-death.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "player.h"
 #include "player-notices.h"
 #include "religion.h"
@@ -109,6 +112,18 @@ LUAFN(view_is_safe_square)
         PLUARET(boolean, false);
         return 1;
     }
+#ifdef MULTIPLAYER
+    // Don't let scripted movement (e.g. Tab autofight) step onto a teammate
+    // and swap places, dragging front-liners backward in hallways.
+    if (const monster *mon = monster_at(p))
+    {
+        if (mp_is_player_avatar(*mon))
+        {
+            PLUARET(boolean, false);
+            return 1;
+        }
+    }
+#endif
     cloud_type c = env.map_knowledge(p).cloud();
     if (c != CLOUD_NONE
         && is_damaging_cloud(c, true,

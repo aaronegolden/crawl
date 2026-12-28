@@ -26,6 +26,9 @@
 #include "items.h"
 #include "libutil.h"
 #include "makeitem.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "random.h"
 #include "religion.h"
 #include "shout.h"
@@ -313,6 +316,9 @@ void set_unique_item_status(const item_def& item,
     {
         ASSERT_RANGE(item.unrand_idx, UNRAND_START + 1, UNRAND_LAST);
         you.unique_items[item.unrand_idx - UNRAND_START] = status;
+#ifdef MULTIPLAYER
+        mp_share_unique_item(item.unrand_idx, status);
+#endif
     }
 }
 

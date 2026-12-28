@@ -1848,6 +1848,9 @@ static void _get_book(item_def& it)
         {
             mprf("%s burns to shimmering ash in your grasp.",
                  it.name(DESC_THE).c_str());
+#ifdef MULTIPLAYER
+            mp_share_spells(spells_in_book(it));
+#endif
             return;
         }
         mprf("You pick up %s and begin reading...", it.name(DESC_A).c_str());
