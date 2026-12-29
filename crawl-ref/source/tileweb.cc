@@ -1522,6 +1522,43 @@ void TilesFramework::_send_player(bool force_full)
                                 && you.quiver_action.get()->is_enabled(),
                 "quiver_available");
 
+#ifdef MULTIPLAYER
+    {
+        vector<MPTeammateInfo> mates = mp_get_teammates();
+        string sig;
+        for (const auto& m : mates)
+        {
+            const int rx = (m.same_level && in_bounds(m.pos)) ? (m.pos.x - m_origin.x) : -9999;
+            const int ry = (m.same_level && in_bounds(m.pos)) ? (m.pos.y - m_origin.y) : -9999;
+            sig += make_stringf("%s|%s|%d|%d|%d|%d|%d|%d;",
+                                m.name.c_str(), m.place.c_str(), m.depth,
+                                (int)m.same_level, rx, ry, m.hp, m.hp_max);
+        }
+        if (force_full || c.mp_teammates_sig != sig)
+        {
+            json_open_array("mp_teammates");
+            for (const auto& m : mates)
+            {
+                json_open_object();
+                json_write_string("name", m.name);
+                json_write_string("place", m.place);
+                json_write_int("depth", m.depth);
+                json_write_bool("same_level", m.same_level);
+                json_write_int("hp", m.hp);
+                json_write_int("hp_max", m.hp_max);
+                if (m.same_level && in_bounds(m.pos))
+                {
+                    json_write_int("x", m.pos.x - m_origin.x);
+                    json_write_int("y", m.pos.y - m_origin.y);
+                }
+                json_close_object();
+            }
+            json_close_array();
+            c.mp_teammates_sig = sig;
+        }
+    }
+#endif
+
     json_close_object(true);
 
     finish_message();
