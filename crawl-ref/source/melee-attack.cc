@@ -340,6 +340,15 @@ void melee_attack::handle_phase_blocked()
             make_stringf("You block %s attack.",
                          attacker->name(DESC_ITS, true).c_str()));
     }
+    else if (attacker->is_player() && defender->is_monster()
+             && needs_block_message && mp_is_active_multiplayer())
+    {
+        mp_broadcast_visible_message(
+            defender->pos(),
+            make_stringf("%s blocks %s's attack.",
+                         uppercase_first(defender->name(DESC_THE, true)).c_str(),
+                         mp_current_player_name().c_str()));
+    }
 #endif
 
     if (defender->divinely_shielded()
@@ -398,6 +407,16 @@ void melee_attack::handle_phase_dodged()
             make_stringf("%s%s misses you.",
                          uppercase_first(attacker->name(DESC_THE, true)).c_str(),
                          evasion_margin_adverb().c_str()));
+    }
+    else if (attacker->is_player() && defender->is_monster()
+             && needs_message && mp_is_active_multiplayer())
+    {
+        mp_broadcast_visible_message(
+            defender->pos(),
+            make_stringf("%s%s misses %s.",
+                         mp_current_player_name().c_str(),
+                         evasion_margin_adverb().c_str(),
+                         defender->name(DESC_THE, true).c_str()));
     }
 #endif
 
@@ -977,6 +996,16 @@ bool melee_attack::handle_phase_hit()
                 make_stringf("%s %s you but does no damage.",
                              uppercase_first(attacker->name(DESC_THE, true)).c_str(),
                              verb.c_str()));
+        }
+        else if (attacker->is_player() && defender->is_monster()
+                 && needs_message && mp_is_active_multiplayer())
+        {
+            mp_broadcast_visible_message(
+                defender->pos(),
+                make_stringf("%s %s %s but does no damage.",
+                             mp_current_player_name().c_str(),
+                             conjugate_verb(attack_verb, false).c_str(),
+                             defender->name(DESC_THE, true).c_str()));
         }
 #endif
     }
@@ -3807,6 +3836,19 @@ void melee_attack::announce_hit()
              weapon_desc().c_str(),
              charge_desc().c_str(), debug_damage_number().c_str(),
              attack_strength_punctuation(damage_done).c_str());
+#ifdef MULTIPLAYER
+        if (defender->is_monster() && mp_is_active_multiplayer())
+        {
+            mp_broadcast_visible_message(
+                defender->pos(),
+                make_stringf("%s %s %s%s%s",
+                             mp_current_player_name().c_str(),
+                             conjugate_verb(attack_verb, false).c_str(),
+                             defender->name(DESC_THE, true).c_str(),
+                             verb_degree.c_str(),
+                             attack_strength_punctuation(damage_done).c_str()));
+        }
+#endif
     }
 }
 

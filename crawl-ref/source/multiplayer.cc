@@ -2729,6 +2729,48 @@ void mp_broadcast_message(const string& msg, int exclude_pid)
     }
 }
 
+void mp_broadcast_visible_message(const coord_def& where, const string& msg,
+                                  msg_channel_type channel, int param)
+{
+    if (!g_mp_initialized || tl_my_pid < 0 || tl_my_pid >= (int)g_players.size())
+        return;
+
+    MPPlayer& me = *g_players[tl_my_pid];
+    if (!me.in_dungeon || !me.p_you)
+        return;
+    const coord_def me_pos = me.p_you->pos();
+
+    mp_message_ctx* prev_msg = mp_get_message_ctx();
+    player* prev_you = real_you;
+
+    for (auto& p : g_players)
+    {
+        if (p->id == tl_my_pid || !p->in_dungeon || !p->alive || !p->connected
+            || !p->p_you || !p->p_msg || p->current_level != me.current_level)
+        {
+            continue;
+        }
+        auto vit = p->level_views.find(me.current_level);
+        if (vit == p->level_views.end() || !vit->second)
+            continue;
+        const set<coord_def>& vis = vit->second->visible;
+        if (!vis.count(where) && !vis.count(me_pos))
+            continue;
+
+        mp_set_message_ctx(p->p_msg);
+        real_you = p->p_you;
+        mprf(channel, param, "%s", msg.c_str());
+        flush_prev_message();
+
+        p->needs_redraw = true;
+        _signal_wakeup(*p);
+    }
+
+    real_you = prev_you;
+    mp_set_message_ctx(prev_msg);
+    g_mp_cv.notify_all();
+}
+
 void mp_clear_constricted_by(mid_t constrictor_mid)
 {
     if (!g_mp_initialized || constrictor_mid == 0)

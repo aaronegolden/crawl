@@ -3098,6 +3098,20 @@ item_def* monster_die(monster& mons, killer_type killer,
                          destroyed ? "destroy"
                                    : "kill",
                          mons.name(DESC_THE).c_str());
+#ifdef MULTIPLAYER
+                    if (mp_is_active_multiplayer())
+                    {
+                        mp_broadcast_visible_message(
+                            mons.pos(),
+                            make_stringf("%s %s %s!",
+                                         mp_current_player_name().c_str(),
+                                         exploded  ? "blows up" :
+                                         destroyed ? "destroys"
+                                                   : "kills",
+                                         mons.name(DESC_THE, true).c_str()),
+                            MSGCH_MONSTER_DAMAGE, MDAM_DEAD);
+                    }
+#endif
                 }
             }
 
