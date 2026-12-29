@@ -116,6 +116,19 @@ void mp_sync_worldgen_after_builder();
 void mp_share_unique_creature(monster_type mt, bool created);
 void mp_share_unique_item(int unrand_idx, unique_item_status_type status);
 
+// Live teammate status & position snapshot for WebTiles clients
+struct MPTeammateInfo
+{
+    string name;
+    string place;
+    int depth = 0;
+    bool same_level = false;
+    coord_def pos;
+    int hp = 0;
+    int hp_max = 0;
+};
+vector<MPTeammateInfo> mp_get_teammates();
+
 // Guest entry point for main game loop (implemented in main.cc)
 void mp_run_guest_game_loop();
 

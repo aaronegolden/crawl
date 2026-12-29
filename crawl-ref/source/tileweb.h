@@ -102,6 +102,9 @@ struct player_info
 
     int8_t weapon_index;
     int8_t offhand_index;
+#ifdef MULTIPLAYER
+    string mp_teammates_sig;
+#endif
 };
 
 class TilesFramework

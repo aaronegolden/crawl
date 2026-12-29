@@ -28,6 +28,7 @@
 
 #include "act-iter.h"
 #include "areas.h"
+#include "branch.h"
 #include "cio.h"
 #include "clua.h"
 #include "coordit.h"
@@ -1911,7 +1912,13 @@ void mp_after_load_level(const level_id& new_level, dungeon_feature_type stair_t
             you.position = _find_open_spawn_pos(env, you.pos());
     }
 
-    _wake_players(lvl.players_present, true, me.id);
+    // Wake all other connected players so their WebTiles mp_teammates snapshot
+    // reflects the floor transition immediately (as well as same-floor avatars).
+    set<int> all_others;
+    for (const auto& p : g_players)
+        if (p->connected && p->in_dungeon && p->id != me.id)
+            all_others.insert(p->id);
+    _wake_players(all_others, true, me.id);
 
     if (mp_is_guest_thread() && me.alive && !me.escaped)
         mp_save_this_guest(true);
@@ -2837,6 +2844,42 @@ void mp_share_unique_item(int unrand_idx, unique_item_status_type status)
         if (p->p_you && p->p_you != &you)
             p->p_you->unique_items[unrand_idx - UNRAND_START] = status;
     }
+}
+
+vector<MPTeammateInfo> mp_get_teammates()
+{
+    vector<MPTeammateInfo> out;
+    if (!g_mp_initialized || tl_my_pid < 0 || tl_my_pid >= (int)g_players.size())
+        return out;
+
+    const MPPlayer& me = *g_players[tl_my_pid];
+    for (const auto& p : g_players)
+    {
+        if (p->id == tl_my_pid || !p->connected || !p->alive || p->escaped
+            || !p->in_dungeon || !p->p_you)
+        {
+            continue;
+        }
+        MPTeammateInfo info;
+        info.name = p->p_you->your_name.empty() ? p->username : p->p_you->your_name;
+        const branch_type br = p->current_level.branch;
+        if (br >= 0 && br < NUM_BRANCHES)
+        {
+            info.place = branches[br].shortname;
+            info.depth = brdepth[br] > 1 ? p->current_level.depth : 0;
+        }
+        else
+        {
+            info.place = p->current_level.describe();
+            info.depth = p->current_level.depth;
+        }
+        info.same_level = (me.in_dungeon && p->current_level == me.current_level);
+        info.pos = p->p_you->pos();
+        info.hp = p->p_you->hp;
+        info.hp_max = p->p_you->hp_max;
+        out.push_back(std::move(info));
+    }
+    return out;
 }
 
 #endif // MULTIPLAYER
