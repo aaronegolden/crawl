@@ -20,6 +20,7 @@
 #include "kill-method-type.h"
 #include "level-id.h"
 #include "monster-type.h"
+#include "mpr.h"
 #include "show.h"
 #include "spell-type.h"
 #include "unique-item-status-type.h"
@@ -104,6 +105,9 @@ bool mp_monster_should_goldify(const monster& mons);
 // Death & victory
 void mp_notify_player_died(kill_method_type kill_type, const string& killer_name);
 void mp_broadcast_message(const string& msg, int exclude_pid = -1);
+void mp_broadcast_visible_message(const coord_def& where, const string& msg,
+                                  msg_channel_type channel = MSGCH_PLAIN,
+                                  int param = 0);
 
 // Per-monster cleanup across all players (constriction, beholders, fearmongers)
 void mp_clear_constricted_by(mid_t constrictor_mid);
