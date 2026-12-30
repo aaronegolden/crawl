@@ -1200,7 +1200,6 @@ bool mp_mark_host_hangup()
 {
     if (!g_mp_initialized || !g_mp_host_crawl_state)
         return false;
-    const bool already = (g_mp_seen_hups != 0);
     g_mp_seen_hups = 1;
     g_mp_host_crawl_state->seen_hups++;
     if (g_mp_host_wakeup_write_fd >= 0)
@@ -1209,7 +1208,7 @@ bool mp_mark_host_hangup()
         const ssize_t r = write(g_mp_host_wakeup_write_fd, &b, 1);
         UNUSED(r);
     }
-    return already;
+    return true;
 }
 
 bool mp_host_seen_hups()

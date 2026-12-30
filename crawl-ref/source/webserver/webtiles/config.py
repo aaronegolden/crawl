@@ -75,7 +75,7 @@ defaults = {
     'max_idle_time': 5 * 60 * 60,
     'max_lobby_idle_time': 3 * 60 * 60,
     'use_gzip': True,
-    'kill_timeout': 10,
+    'kill_timeout': 35,
     'nick_regex': r"^[a-zA-Z0-9]{3,20}$",
     'max_passwd_length': 20,
     'allow_password_reset': False,

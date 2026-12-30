@@ -602,6 +602,10 @@ static int _get_key_from_curses()
     wint_t c = tiles.await_input(&_curses_has_key);
     if (c != 0)
         return c;
+#ifdef MULTIPLAYER
+    if (!mp_is_guest_thread() && mp_host_seen_hups())
+        return ESCAPE;
+#endif
 #endif
 
     _curses_fetch_pending_key(true);

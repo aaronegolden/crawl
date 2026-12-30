@@ -692,9 +692,11 @@ void handle_hangup(int)
 #endif
 
 #ifdef MULTIPLAYER
+    // Async-signal-safe wakeup via the host's self-pipe. Avoid falling
+    // through to fclose(stdin), which is not async-signal-safe and can
+    // deadlock on glibc stdio/malloc locks in a multithreaded process.
     if (mp_mark_host_hangup())
         return;
-    if (!mp_host_seen_hups())
 #endif
     if (crawl_state.seen_hups++)
         return;
