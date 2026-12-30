@@ -3139,8 +3139,14 @@ static bool _pan_level()
     // Unique pan lords become more common as you travel through pandemonium.
     // On average it takes about 14 levels to see all four, and on average
     // about 5 levels to see your first.
+#ifdef QUICK_CRAWL
+    UNUSED(place_info);
+    // Keep generating pan lord floors until all pan lords have been generated.
+    if (!all_demons_generated)
+#else
     if (x_chance_in_y(1 + place_info.levels_seen, 20 + place_info.levels_seen)
         && !all_demons_generated)
+#endif
     {
         do
         {
@@ -4490,6 +4496,10 @@ static void _builder_items()
     int items_levels = env.absdepth0;
     int items_wanted = _num_items_wanted(items_levels);
 
+#ifdef QUICK_CRAWL
+    items_wanted *= 4;
+    items_levels = 50;
+#else
     if (player_in_branch(BRANCH_VAULTS))
     {
         items_levels *= 15;
@@ -4500,6 +4510,7 @@ static void _builder_items()
         specif_type = OBJ_GOLD;  // Lots of gold in the orcish mines.
         items_levels *= 2;       // Four levels' worth, in fact.
     }
+#endif
 
     for (i = 0; i < items_wanted; i++)
     {

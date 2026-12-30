@@ -369,7 +369,12 @@ monster_type pick_random_monster(level_id place,
     if (allow_ood)
         _apply_ood(place);
 
+#ifdef QUICK_CRAWL
+    int corrected_depth = place.depth > 1 ? place.depth * 4 : place.depth;
+    place.depth = min(corrected_depth, branch_ood_cap(place.branch));
+#else
     place.depth = min(place.depth, branch_ood_cap(place.branch));
+#endif
 
     if (final_place)
         *final_place = place;

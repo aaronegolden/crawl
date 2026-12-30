@@ -2324,8 +2324,14 @@ void dock_piety(int piety_loss, int penance, bool no_lecture)
 // Scales a piety number, applying modifiers (faith).
 int piety_scale(int piety)
 {
+#ifdef QUICK_CRAWL
+    return piety + div_rand_round(piety, 2)
+            + (you.faith() * div_rand_round(piety, 4))
+            - (you.unrand_equipped(UNRAND_FORGEWARDEN) * div_rand_round(piety, 4));
+#else
     return piety + (you.faith() * div_rand_round(piety, 4))
             - (you.unrand_equipped(UNRAND_FORGEWARDEN) * div_rand_round(piety, 4));
+#endif
 }
 
 /** Gain or lose piety to reach a certain value.
@@ -3559,9 +3565,15 @@ static void _apply_monk_bonus()
         xom_give_blessing();
     }
     else if (you_worship(GOD_USKAYAW))  // Gaining piety past this point does nothing
+#ifdef QUICK_CRAWL
+        gain_piety(3, 1, false);        // of value with this god and looks weird.
+    else
+        gain_piety(8, 1, false);
+#else
         gain_piety(15, 1, false);       // of value with this god and looks weird.
     else
         gain_piety(35, 1, false);
+#endif
 }
 
 /// Transfer some piety from an old good god to a new one, if applicable.
@@ -3688,6 +3700,9 @@ static void _set_initial_god_piety()
             int delay = 50;
             if (crawl_state.game_is_sprint())
                 delay /= SPRINT_MULTIPLIER;
+#ifdef QUICK_CRAWL
+            delay /= 5;
+#endif
             you.props[RU_SACRIFICE_DELAY_KEY] = delay;
             you.props[RU_SACRIFICE_PENALTY_KEY] = 0;
         }

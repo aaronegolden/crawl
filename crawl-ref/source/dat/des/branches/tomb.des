@@ -499,7 +499,7 @@ ENDMAP
 ##############################################################################
 
 NAME:     tomb_1
-PLACE:    Tomb:1
+: if crawl.is_quick_crawl() then tags("quick_crawl_disabled"); weight(0) else place("Tomb:1") end
 ORIENT:   encompass
 TAGS:     no_dump
 SUBVAULT: A : tomb_1_centre
@@ -854,7 +854,7 @@ ENDMAP
 
 # Main map of Tomb:2.
 NAME:     tomb_2
-PLACE:    Tomb:2
+: if crawl.is_quick_crawl() then tags("quick_crawl_disabled"); weight(0) else place("Tomb:2") end
 # Can be rotated!
 ORIENT:   encompass
 TAGS:     no_dump no_trap_gen
@@ -1075,7 +1075,7 @@ ENDMAP
 ##############################################################################
 
 NAME:     tomb_3
-PLACE:    Tomb:3
+: if crawl.is_quick_crawl() then place("Tomb:1") else place("Tomb:3") end
 ORIENT:   encompass
 TAGS:     no_rotate no_dump no_trap_gen
 SUBVAULT: A : tomb_3_rune
