@@ -6,9 +6,12 @@ end
 
 local function sanity_checks()
   local places = {
-    "Zot:$", "Snake:$", "Swamp:$", "Spider:$", "Slime:$", "Elf:$",
+    "Zot:$", "Snake:$", "Swamp:$", "Spider:$", "Slime:$",
     "Vaults:$", "Tomb:$", "Coc:$", "Tar:$", "Dis:$", "Geh:$"
   }
+  if not crawl.is_quick_crawl() then
+    table.insert(places, "Elf:$")
+  end
   for _, place in ipairs(places) do
     assert_place_has_map(place)
   end

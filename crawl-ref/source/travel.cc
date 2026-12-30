@@ -3683,9 +3683,13 @@ level_id level_id::parse_level_id(const string &s)
     }
 
     // Branch:$ uses static data -- it never comes from the current game.
-    const int dep = (brlev.empty() ? 1 :
-                     brlev == "$"  ? branches[br].numlevels
-                                   : atoi(brlev.c_str()));
+    int dep = (brlev.empty() ? 1 :
+               brlev == "$"  ? branches[br].numlevels
+                             : atoi(brlev.c_str()));
+#ifdef QUICK_CRAWL
+    if (dep > branches[br].numlevels)
+        dep = branches[br].numlevels;
+#endif
 
     // The branch might have been longer when the save has been created.
     if (dep < 0 || dep > brdepth[br] && dep > branches[br].numlevels)
