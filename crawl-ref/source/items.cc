@@ -963,6 +963,10 @@ void item_check()
 
 bool item_def::is_identified() const
 {
+#ifdef QUICK_CRAWL
+    // No ID game in Quick Crawl!
+    return true;
+#else
     if (flags & ISFLAG_IDENTIFIED)
         return true;
 
@@ -970,6 +974,7 @@ bool item_def::is_identified() const
         return true;
 
     return false;
+#endif
 }
 
 void identify_item(item_def& item)

@@ -1900,6 +1900,12 @@ LUAWRAP(crawl_clear_message_store, clear_message_store())
  */
 LUARET1(crawl_seen_hups, integer, crawl_state.seen_hups)
 
+#ifdef QUICK_CRAWL
+LUARET1(crawl_is_quick_crawl, boolean, true)
+#else
+LUARET1(crawl_is_quick_crawl, boolean, false)
+#endif
+
 /*** Set the environment table for a lua function.
  * By default, functions have _G as their environment. This function can
  * change a function's environment to an arbitrary table.
@@ -1943,6 +1949,7 @@ static const struct luaL_Reg crawl_dlib[] =
 { "rng_wrap", crawl_rng_wrap },
 { "clear_message_store", crawl_clear_message_store },
 { "seen_hups", crawl_seen_hups },
+{ "is_quick_crawl", crawl_is_quick_crawl },
 { "setfenv", crawl_setfenv },
 
 { nullptr, nullptr }

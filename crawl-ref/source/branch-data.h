@@ -16,8 +16,13 @@ const Branch branches[NUM_BRANCHES] =
     //  travel shortcut, runes, ambient noise level, mon_die_size
     //  descent mode parent branches
 
+#ifdef QUICK_CRAWL
+    { BRANCH_DUNGEON, NUM_BRANCHES, 0, 0, 3, 0,
+      brflag::no_shafts,
+#else
     { BRANCH_DUNGEON, NUM_BRANCHES, 0, 0, 15, 0,
       brflag::none,
+#endif
       NUM_FEATURES, DNGN_EXIT_DUNGEON, NUM_FEATURES,
       "Dungeon", "the Dungeon", "D",
       nullptr,
@@ -25,7 +30,11 @@ const Branch branches[NUM_BRANCHES] =
       'D', {}, branch_noise::normal, DEFAULT_MON_DIE_SIZE, /*unused*/
       {} },
 
+#ifdef QUICK_CRAWL
+    { BRANCH_TEMPLE, BRANCH_DUNGEON, 1, 1, 1, 5,
+#else
     { BRANCH_TEMPLE, BRANCH_DUNGEON, 4, 7, 1, 5,
+#endif
       brflag::no_items | brflag::fully_map,
       DNGN_ENTER_TEMPLE, DNGN_EXIT_TEMPLE, NUM_FEATURES,
       "Temple", "the Ecumenical Temple", "Temple",
@@ -34,7 +43,11 @@ const Branch branches[NUM_BRANCHES] =
       'T', {}, branch_noise::normal, DEFAULT_MON_DIE_SIZE,
       {} },
 
+#ifdef QUICK_CRAWL
+    { BRANCH_ORC, BRANCH_DUNGEON, 4, 4, 1, 10,
+#else
     { BRANCH_ORC, BRANCH_DUNGEON, 9, 12, 2, 10,
+#endif
       brflag::spotty,
       DNGN_ENTER_ORC, DNGN_EXIT_ORC, NUM_FEATURES,
       "Orcish Mines", "the Orcish Mines", "Orc",
@@ -43,7 +56,11 @@ const Branch branches[NUM_BRANCHES] =
       'O', {}, branch_noise::normal, 6,
       {BRANCH_LAIR} },
 
+#ifdef QUICK_CRAWL
+    { BRANCH_ELF, BRANCH_ORC, 1, 1, 1, 15,
+#else
     { BRANCH_ELF, BRANCH_ORC, 2, 2, 3, 15,
+#endif
       brflag::dangerous_end,
       DNGN_ENTER_ELF, DNGN_EXIT_ELF, NUM_FEATURES,
       "Elven Halls", "the Elven Halls", "Elf",
@@ -63,7 +80,11 @@ const Branch branches[NUM_BRANCHES] =
       {}},
 #endif
 
+#ifdef QUICK_CRAWL
+    { BRANCH_LAIR, BRANCH_DUNGEON, 4, 4, 5, 10,
+#else
     { BRANCH_LAIR, BRANCH_DUNGEON, 8, 11, 5, 10,
+#endif
       brflag::none,
       DNGN_ENTER_LAIR, DNGN_EXIT_LAIR, NUM_FEATURES,
       "Lair", "the Lair of Beasts", "Lair",
@@ -72,7 +93,11 @@ const Branch branches[NUM_BRANCHES] =
       'L', {}, branch_noise::normal, 8,
       {BRANCH_DUNGEON} },
 
+#ifdef QUICK_CRAWL
+    { BRANCH_SWAMP, BRANCH_DUNGEON, 2, 3, 1, 15,
+#else
     { BRANCH_SWAMP, BRANCH_LAIR, 2, 3, 4, 15,
+#endif
       brflag::dangerous_end | brflag::spotty,
       DNGN_ENTER_SWAMP, DNGN_EXIT_SWAMP, NUM_FEATURES,
       "Swamp", "the Swamp", "Swamp",
@@ -81,7 +106,11 @@ const Branch branches[NUM_BRANCHES] =
       'S', { RUNE_SWAMP }, branch_noise::loud, 8,
       {BRANCH_ORC} },
 
+#ifdef QUICK_CRAWL
+    { BRANCH_SHOALS, BRANCH_DUNGEON, 2, 3, 1, 15,
+#else
     { BRANCH_SHOALS, BRANCH_LAIR, 2, 3, 4, 15,
+#endif
       brflag::dangerous_end,
       DNGN_ENTER_SHOALS, DNGN_EXIT_SHOALS, NUM_FEATURES,
       "Shoals", "the Shoals", "Shoals",
@@ -90,7 +119,11 @@ const Branch branches[NUM_BRANCHES] =
       'A', { RUNE_SHOALS }, branch_noise::loud, DEFAULT_MON_DIE_SIZE,
       {BRANCH_ORC} },
 
+#ifdef QUICK_CRAWL
+    { BRANCH_SNAKE, BRANCH_DUNGEON, 2, 3, 1, 15,
+#else
     { BRANCH_SNAKE, BRANCH_LAIR, 2, 3, 4, 15,
+#endif
       brflag::dangerous_end,
       DNGN_ENTER_SNAKE, DNGN_EXIT_SNAKE, NUM_FEATURES,
       "Snake Pit", "the Snake Pit", "Snake",
@@ -99,7 +132,11 @@ const Branch branches[NUM_BRANCHES] =
       'P', { RUNE_SNAKE }, branch_noise::normal, DEFAULT_MON_DIE_SIZE,
       {BRANCH_ORC} },
 
+#ifdef QUICK_CRAWL
+    { BRANCH_SPIDER, BRANCH_DUNGEON, 2, 3, 1, 15,
+#else
     { BRANCH_SPIDER, BRANCH_LAIR, 2, 3, 4, 15,
+#endif
       brflag::dangerous_end,
       DNGN_ENTER_SPIDER, DNGN_EXIT_SPIDER, NUM_FEATURES,
       "Spider Nest", "the Spider Nest", "Spider",
@@ -108,7 +145,11 @@ const Branch branches[NUM_BRANCHES] =
       'N', { RUNE_SPIDER }, branch_noise::normal, DEFAULT_MON_DIE_SIZE,
       {BRANCH_ORC} },
 
+#ifdef QUICK_CRAWL
+    { BRANCH_SLIME, BRANCH_DUNGEON, 2, 3, 1, 17,
+#else
     { BRANCH_SLIME, BRANCH_LAIR, 4, 5, 5, 17,
+#endif
       brflag::no_items | brflag::dangerous_end | brflag::spotty | brflag::no_shafts,
       DNGN_ENTER_SLIME, DNGN_EXIT_SLIME, NUM_FEATURES,
       "Slime Pits", "the Pits of Slime", "Slime",
@@ -117,7 +158,11 @@ const Branch branches[NUM_BRANCHES] =
       'M', { RUNE_SLIME }, branch_noise::quiet, 7,
       {BRANCH_LAIR, BRANCH_VAULTS } },
 
+#ifdef QUICK_CRAWL
+    { BRANCH_VAULTS, BRANCH_DUNGEON, 2, 3, 1, 19,
+#else
     { BRANCH_VAULTS, BRANCH_DUNGEON, 13, 14, 5, 19,
+#endif
       brflag::dangerous_end,
       DNGN_ENTER_VAULTS, DNGN_EXIT_VAULTS, NUM_FEATURES,
       "Vaults", "the Vaults", "Vaults",
@@ -137,7 +182,11 @@ const Branch branches[NUM_BRANCHES] =
       {}},
 #endif
 
+#ifdef QUICK_CRAWL
+    { BRANCH_CRYPT, BRANCH_VAULTS, 2, 2, 1, 19,
+#else
     { BRANCH_CRYPT, BRANCH_VAULTS, 2, 3, 3, 19,
+#endif
       brflag::dangerous_end,
       DNGN_ENTER_CRYPT, DNGN_EXIT_CRYPT, NUM_FEATURES,
       "Crypt", "the Crypt", "Crypt",
@@ -146,7 +195,11 @@ const Branch branches[NUM_BRANCHES] =
       'C', {}, branch_noise::quiet, 10,
       {BRANCH_SWAMP, BRANCH_SNAKE, BRANCH_SHOALS, BRANCH_SPIDER }},
 
+#ifdef QUICK_CRAWL
+    { BRANCH_TOMB, BRANCH_VAULTS, 1, 1, 1, 21,
+#else
     { BRANCH_TOMB, BRANCH_CRYPT, 3, 3, 3, 21,
+#endif
       brflag::islanded | brflag::dangerous_end | brflag::no_shafts,
       DNGN_ENTER_TOMB, DNGN_EXIT_TOMB, NUM_FEATURES,
       "Tomb", "the Tomb of the Ancients", "Tomb",
@@ -156,7 +209,11 @@ const Branch branches[NUM_BRANCHES] =
       {} },
 #if TAG_MAJOR_VERSION > 34
 
+#ifdef QUICK_CRAWL
+    { BRANCH_DEPTHS, BRANCH_DUNGEON, 3, 3, 1, 22,
+#else
     { BRANCH_DEPTHS, BRANCH_DUNGEON, 15, 15, 4, 22,
+#endif
       brflag::none,
       DNGN_ENTER_DEPTHS, DNGN_EXIT_DEPTHS, NUM_FEATURES,
       "Depths", "the Depths", "Depths",
@@ -175,7 +232,11 @@ const Branch branches[NUM_BRANCHES] =
       'H', {}, branch_noise::normal, DEFAULT_MON_DIE_SIZE,
       {} },
 
+#ifdef QUICK_CRAWL
+    { BRANCH_DIS, BRANCH_VESTIBULE, 1, 1, 1, 28,
+#else
     { BRANCH_DIS, BRANCH_VESTIBULE, 1, 1, 7, 28,
+#endif
       brflag::no_items | brflag::dangerous_end,
       DNGN_ENTER_DIS, DNGN_EXIT_DIS, DNGN_EXIT_DIS,
       "Dis", "the Iron City of Dis", "Dis",
@@ -184,7 +245,11 @@ const Branch branches[NUM_BRANCHES] =
       'I', { RUNE_DIS }, branch_noise::normal, HELL_MON_DIE_SIZE,
       {BRANCH_VESTIBULE} },
 
+#ifdef QUICK_CRAWL
+    { BRANCH_GEHENNA, BRANCH_VESTIBULE, 1, 1, 1, 28,
+#else
     { BRANCH_GEHENNA, BRANCH_VESTIBULE, 1, 1, 7, 28,
+#endif
       brflag::no_items | brflag::dangerous_end,
       DNGN_ENTER_GEHENNA, DNGN_EXIT_GEHENNA, DNGN_EXIT_GEHENNA,
       "Gehenna", "Gehenna", "Geh",
@@ -193,7 +258,11 @@ const Branch branches[NUM_BRANCHES] =
       'G', { RUNE_GEHENNA }, branch_noise::normal, HELL_MON_DIE_SIZE,
       {BRANCH_VESTIBULE} },
 
+#ifdef QUICK_CRAWL
+    { BRANCH_COCYTUS, BRANCH_VESTIBULE, 1, 1, 1, 28,
+#else
     { BRANCH_COCYTUS, BRANCH_VESTIBULE, 1, 1, 7, 28,
+#endif
       brflag::no_items | brflag::dangerous_end,
       DNGN_ENTER_COCYTUS, DNGN_EXIT_COCYTUS, DNGN_EXIT_COCYTUS,
       "Cocytus", "Cocytus", "Coc",
@@ -202,7 +271,11 @@ const Branch branches[NUM_BRANCHES] =
       'X', { RUNE_COCYTUS }, branch_noise::normal, HELL_MON_DIE_SIZE,
       {BRANCH_VESTIBULE}},
 
+#ifdef QUICK_CRAWL
+    { BRANCH_TARTARUS, BRANCH_VESTIBULE, 1, 1, 1, 28,
+#else
     { BRANCH_TARTARUS, BRANCH_VESTIBULE, 1, 1, 7, 28,
+#endif
       brflag::no_items | brflag::dangerous_end,
       DNGN_ENTER_TARTARUS, DNGN_EXIT_TARTARUS, DNGN_EXIT_TARTARUS,
       "Tartarus", "Tartarus", "Tar",
@@ -211,7 +284,11 @@ const Branch branches[NUM_BRANCHES] =
       'Y', { RUNE_TARTARUS }, branch_noise::normal, HELL_MON_DIE_SIZE,
       {BRANCH_VESTIBULE} },
 
+#ifdef QUICK_CRAWL
+    { BRANCH_ZOT, BRANCH_DEPTHS, 1, 1, 1, 27,
+#else
     { BRANCH_ZOT, BRANCH_DEPTHS, 4, 4, 5, 27,
+#endif
       brflag::dangerous_end,
       DNGN_ENTER_ZOT, DNGN_EXIT_ZOT, NUM_FEATURES,
       "Zot", "the Realm of Zot", "Zot",
@@ -252,7 +329,11 @@ const Branch branches[NUM_BRANCHES] =
              RUNE_GLOORX_VLOQ }, branch_noise::normal, 8,
       {} },
 
+#ifdef QUICK_CRAWL
+    { BRANCH_ZIGGURAT, BRANCH_DEPTHS, 1, 1, 27, 27,
+#else
     { BRANCH_ZIGGURAT, BRANCH_DEPTHS, 1, 4, 27, 27,
+#endif
       brflag::no_x_level_travel | brflag::no_items,
       DNGN_ENTER_ZIGGURAT, DNGN_EXIT_ZIGGURAT, DNGN_FLOOR,
       "Ziggurat", "a ziggurat", "Zig",
@@ -374,7 +455,11 @@ const Branch branches[NUM_BRANCHES] =
 #endif
 #if TAG_MAJOR_VERSION == 34
 
+#ifdef QUICK_CRAWL
+    { BRANCH_DEPTHS, BRANCH_DUNGEON, 3, 3, 1, 22,
+#else
     { BRANCH_DEPTHS, BRANCH_DUNGEON, 15, 15, 4, 22,
+#endif
       brflag::none,
       DNGN_ENTER_DEPTHS, DNGN_EXIT_DEPTHS, NUM_FEATURES,
       "Depths", "the Depths", "Depths",

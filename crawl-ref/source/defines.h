@@ -131,8 +131,13 @@ const int MAPGEN_BORDER    = 2;
 #define MAX_RANDOM_SHOPS  5
 
 // range of overflow temples
+#ifdef QUICK_CRAWL
+#define MIN_OVERFLOW_LEVEL 1
+#define MAX_OVERFLOW_LEVEL 1
+#else
 #define MIN_OVERFLOW_LEVEL 3
 #define MAX_OVERFLOW_LEVEL 10
+#endif
 
 #define MAX_BRANCH_DEPTH 27
 COMPILE_CHECK(MAX_BRANCH_DEPTH < 256); // 8 bits

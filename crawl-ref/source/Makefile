@@ -728,6 +728,10 @@ DEFINES_L += -DUSE_TILE
 DEFINES_L += -DUSE_TILE_WEB
 endif
 
+ifdef QUICK_CRAWL
+DEFINES_L += -DQUICK_CRAWL
+endif
+
 #
 # Tiles build stuff
 #
