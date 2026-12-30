@@ -2022,6 +2022,10 @@ bool item_type_has_ids(object_class_type base_type)
 
 bool item_type_known(const item_def& item)
 {
+#ifdef QUICK_CRAWL
+    UNUSED(item);
+    return true;
+#else
     switch (item.base_type)
     {
     case OBJ_MISSILES:
@@ -2050,13 +2054,20 @@ bool item_type_known(const item_def& item)
     if (!item_type_has_ids(item.base_type))
         return false;
     return you.type_ids[item.base_type][item.sub_type];
+#endif
 }
 
 bool item_type_known(const object_class_type base_type, const int sub_type)
 {
+#ifdef QUICK_CRAWL
+    UNUSED(base_type);
+    UNUSED(sub_type);
+    return true;
+#else
     if (!item_type_has_ids(base_type))
         return false;
     return you.type_ids[base_type][sub_type];
+#endif
 }
 
 // Has every item a scroll can identify that is worth identifying

@@ -2621,6 +2621,13 @@ int exp_value(const monster& mon, bool real, bool legacy)
     if (x_val <= 0)
         x_val = 1;
 
+#ifdef QUICK_CRAWL
+    // Quick Crawl has far fewer floors/monsters (D:1-3, 1-floor branches),
+    // so accelerate monster XP strongly up to OOF-tier (~3500 XP).
+    if (!legacy)
+        x_val = max(x_val, min(x_val * 12, 3500));
+#endif
+
     return x_val;
 }
 

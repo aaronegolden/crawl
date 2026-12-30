@@ -94,7 +94,7 @@ CHANCE: 33% (D:21-24, D:26), 100% (D:25)
 NAME:  abyss_entry
 TAGS:  allow_dup overwrite_floor_cell no_exits replace_portal transparent
 TAGS:  fallback_enter_abyss uniq_abyss_entrance
-PLACE:  Depths:3
+: if crawl.is_quick_crawl() then place("Depths:1") else place("Depths:3") end
 KFEAT:  O = enter_abyss
 MAP
 O

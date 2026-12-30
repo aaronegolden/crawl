@@ -1397,6 +1397,10 @@ static void _generate_scroll_item(item_def& item, int force_type, int agent)
                 continue;
 
             // No teleportation or noise in Sprint.
+#ifdef QUICK_CRAWL
+            if (scr == SCR_IDENTIFY)
+                continue;
+#endif
             if (crawl_state.game_is_sprint()
                 && (scr == SCR_TELEPORTATION || scr == SCR_NOISE))
             {
