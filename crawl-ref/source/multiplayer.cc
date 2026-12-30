@@ -160,6 +160,7 @@ struct MPPlayer
     string socket_path;
     bool is_host = false;
     bool connected = true;
+    bool character_ready = false;
     bool in_dungeon = false;
     bool alive = true;
     bool escaped = false;
@@ -791,6 +792,7 @@ static void _guest_thread_main(int pid)
     // (tileweb.cc calls mp_release_lock_for_io / mp_reacquire_lock_after_io!)
     if (!tiles.initialise())
     {
+        me.alive = false;
         me.connected = false;
         return;
     }
@@ -843,6 +845,7 @@ static void _guest_thread_main(int pid)
         }
         if (g_mp_shutting_down || !me.connected)
         {
+            me.alive = false;
             tiles.shutdown();
             return;
         }
@@ -875,6 +878,7 @@ static void _guest_thread_main(int pid)
 
     if (!ok_game || g_mp_shutting_down || !me.connected)
     {
+        me.alive = false;
         me.connected = false;
         tiles.send_exit_reason("cancel");
         tiles.shutdown();
@@ -925,6 +929,15 @@ static void _guest_thread_main(int pid)
     _sync_shared_state_to_new_player();
 
     // Spawn or restore guest onto spawn_lvl
+    me.character_ready = (you.hp > 0);
+    if (!me.character_ready)
+    {
+        me.alive = false;
+        me.connected = false;
+        tiles.send_exit_reason("cancel");
+        tiles.shutdown();
+        return;
+    }
     me.current_level = spawn_lvl;
     me.in_dungeon = true;
     crawl_state.game_started = true;
@@ -1081,6 +1094,8 @@ static void _guest_thread_main(int pid)
 
     // Cleanly exit immediately if host is shutting down (host already saved us!)
     _mp_switch_to(pid);
+    if (me.pending_death || you.hp <= 0)
+        me.alive = false;
     if (g_mp_shutting_down)
     {
         me.in_dungeon = false;
@@ -1149,6 +1164,7 @@ void mp_init_host()
     host->id = 0;
     host->is_host = true;
     host->connected = true;
+    host->character_ready = true;
     host->alive = true;
     host->p_you = real_you;
     host->p_options = real_Options;
@@ -1442,7 +1458,9 @@ void mp_handle_join_request(const string& username, const string& guest_sock_pat
     // Check if this username already has a disconnected living character (reconnect!)
     for (auto& p : g_players)
     {
-        if (!p->is_host && p->username == username && p->alive && !p->escaped && !p->connected)
+        if (!p->is_host && p->username == username
+            && p->character_ready && p->alive && !p->escaped && !p->connected
+            && !p->pending_death && p->p_you && p->p_you->hp > 0)
         {
             p->socket_path = guest_sock_path;
             p->connected = true;
@@ -1552,6 +1570,8 @@ void mp_handle_join_request(const string& username, const string& guest_sock_pat
                 }
 
                 _mp_switch_to(rpid);
+                if (rp.pending_death || you.hp <= 0)
+                    rp.alive = false;
                 if (g_mp_shutting_down)
                 {
                     rp.in_dungeon = false;
@@ -2101,7 +2121,7 @@ void mp_host_wait_for_guests()
         for (size_t i = 1; i < g_players.size(); ++i)
         {
             const MPPlayer& p = *g_players[i];
-            if (!p.alive || p.escaped || !p.p_you)
+            if (!p.character_ready || !p.alive || p.escaped || !p.p_you || p.p_you->hp <= 0)
                 continue;
             if (promoted_pid == -1 || p.username == host.username)
                 promoted_pid = (int)i;
