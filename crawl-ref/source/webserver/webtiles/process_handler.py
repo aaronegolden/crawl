@@ -765,6 +765,7 @@ class CrawlProcessHandler(CrawlProcessHandlerBase):
         self._fresh_watchers = set()
         self.guest_handlers = set()
         self.host_ended = False
+        self._spectator_target = None
 
     def start(self):
         self._purge_locks_and_start(True)
@@ -1050,6 +1051,7 @@ class CrawlProcessHandler(CrawlProcessHandlerBase):
             self.stop()
 
     def handle_process_end(self):
+        self._spectator_target = None
         if self.host_ended:
             remove_in_lobbys(self)
         for guest in list(self.guest_handlers):
@@ -1065,6 +1067,74 @@ class CrawlProcessHandler(CrawlProcessHandlerBase):
             self.conn = None
 
         super(CrawlProcessHandler, self).handle_process_end()
+
+    def _get_spectators(self):
+        return [r for r in self._receivers if r.watched_game == self]
+
+    def _pick_active_spectator_target(self):
+        candidates = [
+            g for g in self.guest_handlers
+            if not g._stopped and g.conn and g.conn.open
+        ]
+        if not candidates:
+            return None
+        # Prefer a re-rolled character belonging to the original host username,
+        # otherwise pick the earliest active surviving teammate deterministically.
+        candidates.sort(key=lambda g: (
+            0 if (g.username or "").lower() == (self.username or "").lower() else 1,
+            g.id,
+        ))
+        return candidates[0]
+
+    def _switch_spectator_target(self, target):
+        prev = self._spectator_target
+        self._spectator_target = target
+        if prev is not None and prev is not target:
+            for w in self._get_spectators():
+                prev._fresh_watchers.discard(w)
+        if target is None or not target.conn or not target.conn.open:
+            return
+        specs = self._get_spectators()
+        if not specs:
+            return
+        notice = "<span>Now spectating %s.</span>" % xhtml_escape(target.username)
+        for w in specs:
+            w.send_message("ui-pop-all")
+            w.send_message("close_all_menus")
+            w.send_message("chat", content=notice)
+            target._fresh_watchers.add(w)
+        target.conn.send_message('{"msg":"spectator_joined"}')
+
+    def _refresh_spectator_target(self, prefer_guest=None):
+        if not self.host_ended:
+            self._spectator_target = None
+            return
+        if (prefer_guest is not None
+                and not prefer_guest._stopped
+                and prefer_guest.conn and prefer_guest.conn.open):
+            prefer_is_host = ((prefer_guest.username or "").lower()
+                              == (self.username or "").lower())
+            if self._spectator_target is None or prefer_is_host:
+                if self._spectator_target is not prefer_guest:
+                    self._switch_spectator_target(prefer_guest)
+                return
+        cur = self._spectator_target
+        if cur is None or cur._stopped or not cur.conn or not cur.conn.open:
+            nxt = self._pick_active_spectator_target()
+            if nxt is not cur:
+                self._switch_spectator_target(nxt)
+
+    def handle_process_message(self, msg, send): # type: (str, bool) -> None
+        if self.host_ended and self._spectator_target is not None:
+            # Dead host socket should not overwrite spectators watching an active teammate
+            return
+        super(CrawlProcessHandler, self).handle_process_message(msg, send)
+
+    def remove_watcher(self, watcher):
+        if self._spectator_target is not None:
+            self._spectator_target._fresh_watchers.discard(watcher)
+        self._fresh_watchers.discard(watcher)
+        super(CrawlProcessHandler, self).remove_watcher(watcher)
 
 
     def update_watcher_description(self):
@@ -1109,7 +1179,17 @@ class CrawlProcessHandler(CrawlProcessHandlerBase):
     def add_watcher(self, watcher):
         super(CrawlProcessHandler, self).add_watcher(watcher)
 
-        if self.conn and self.conn.open:
+        if self.host_ended:
+            prev_target = self._spectator_target
+            self._refresh_spectator_target()
+            target = self._spectator_target
+            if target is not None and target is prev_target and target.conn and target.conn.open:
+                target._fresh_watchers.add(watcher)
+                watcher.send_message(
+                    "chat",
+                    content="<span>Now spectating %s.</span>" % xhtml_escape(target.username))
+                target.conn.send_message('{"msg":"spectator_joined"}')
+        elif self.conn and self.conn.open:
             self._fresh_watchers.add(watcher)
             self.conn.send_message('{"msg":"spectator_joined"}')
 
@@ -1255,6 +1335,7 @@ class CrawlProcessHandler(CrawlProcessHandlerBase):
                     for r in list(self._receivers):
                         if not r.watched_game:
                             self.remove_watcher(r)
+                    self._refresh_spectator_target()
                     if self.end_callback:
                         cb = self.end_callback
                         self.end_callback = None
@@ -1294,6 +1375,7 @@ class GuestCrawlProcessHandler(CrawlProcessHandlerBase):
         self.exit_dump_url = None
         self._fresh_watchers = set()
         self._stopped = False
+        self._spectator_ready = False
         # Non-None sentinel so CrawlWebSocket.is_running() treats guest as active
         self.process = True
 
@@ -1357,6 +1439,30 @@ class GuestCrawlProcessHandler(CrawlProcessHandlerBase):
             self.note_activity()
             self.conn.send_message(utf8(msg))
 
+    def _stream_receivers(self):
+        if self.host_process._spectator_target is self:
+            specs = self.host_process._get_spectators()
+            if specs:
+                return set(self._receivers) | set(specs)
+        return self._receivers
+
+    def flush_messages_to_all(self):
+        for receiver in self._stream_receivers():
+            receiver.flush_messages()
+
+    def handle_process_message(self, msg, send): # type: (str, bool) -> None
+        if self._fresh_watchers and self._is_full_map_msg(msg):
+            if self._is_spectator_only(msg):
+                for w in list(self._fresh_watchers):
+                    w.append_message(msg, send)
+            else:
+                for receiver in self._stream_receivers():
+                    receiver.append_message(msg, send)
+            self._fresh_watchers = set()
+            return
+        for receiver in self._stream_receivers():
+            receiver.append_message(msg, send)
+
     def _on_socket_message(self, msg): # type: (str) -> None
         if msg.startswith("*"):
             msg = msg[1:]
@@ -1385,6 +1491,11 @@ class GuestCrawlProcessHandler(CrawlProcessHandlerBase):
                     IOLoop.current().add_callback(self.stop)
         else:
             self.note_activity()
+            if self.host_process.host_ended:
+                self.host_process.note_activity()
+                if not self._spectator_ready and re.search(r'"msg" *: *"map"', msg[0:50]):
+                    self._spectator_ready = True
+                    self.host_process._refresh_spectator_target(prefer_guest=self)
             self.handle_process_message(msg, not self.queue_messages)
 
     def handle_chat_message(self, username, text): # type: (str, str) -> None
@@ -1403,6 +1514,9 @@ class GuestCrawlProcessHandler(CrawlProcessHandlerBase):
         self._stopped = True
         self.process = None
         self.host_process.guest_handlers.discard(self)
+        if self.host_process._spectator_target is self:
+            self.host_process._spectator_target = None
+            self.host_process._refresh_spectator_target()
         self.host_process.update_watcher_description()
 
         disc_msg = json_encode({
