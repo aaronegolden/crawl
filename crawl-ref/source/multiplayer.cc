@@ -1113,8 +1113,10 @@ static void _guest_thread_main(int pid)
     if (lit != g_levels.end())
     {
         MPActiveLevel& lvl = *lit->second;
-        const bool was_last_on_level = (lvl.players_present.size() == 1
-                                        && lvl.players_present.count(pid) == 1);
+        const bool was_last_on_level =
+            lvl.players_present.empty()
+            || (lvl.players_present.size() == 1
+                && lvl.players_present.count(pid) == 1);
         if (was_last_on_level && g_shared_save)
         {
             // Persist this floor before evicting it from memory (delete_files()
@@ -1585,8 +1587,10 @@ void mp_handle_join_request(const string& username, const string& guest_sock_pat
                 if (lit != g_levels.end())
                 {
                     MPActiveLevel& lvl = *lit->second;
-                    const bool was_last = (lvl.players_present.size() == 1
-                                           && lvl.players_present.count(rpid) == 1);
+                    const bool was_last =
+                        lvl.players_present.empty()
+                        || (lvl.players_present.size() == 1
+                            && lvl.players_present.count(rpid) == 1);
                     if (was_last && g_shared_save)
                     {
                         unwind_var<package*> save_guard(you.save, g_shared_save);
@@ -1965,12 +1969,27 @@ void mp_purge_stale_avatars()
     }
 }
 
+static bool _mp_player_is_saveable(const MPPlayer& p)
+{
+    return p.in_dungeon && p.alive && !p.escaped && !p.pending_death
+           && p.p_you && (p.p_you->hp > 0 || p.p_you->pending_revival);
+}
+
+static bool _mp_player_is_living(const MPPlayer& p)
+{
+    if (!p.alive || p.escaped || p.pending_death)
+        return false;
+    if (p.character_ready && p.p_you && p.p_you->hp <= 0 && !p.p_you->pending_revival)
+        return false;
+    return p.connected || p.in_dungeon;
+}
+
 void mp_save_this_guest(bool commit)
 {
     if (!g_mp_initialized || !mp_is_guest_thread() || !g_shared_save || g_mp_shutting_down)
         return;
     MPPlayer& me = *g_players[tl_my_pid];
-    if (!me.in_dungeon || !me.alive || me.escaped)
+    if (!_mp_player_is_saveable(me))
         return;
 
     mp_save_guest_to_package(g_shared_save, _guest_save_prefix(me.username));
@@ -1985,24 +2004,69 @@ void mp_save_all_guests_and_levels()
 
     const int orig_pid = g_active_pid;
 
-    // 1. Save all living guest characters into g_shared_save
+    // 1. Save all living, saveable guest characters into g_shared_save
     for (size_t i = 1; i < g_players.size(); ++i)
     {
         MPPlayer& p = *g_players[i];
-        if (!p.in_dungeon || !p.alive || p.escaped || !p.p_you)
+        if (!_mp_player_is_saveable(p))
             continue;
         MPContextGuard ctx(p.id);
         mp_save_guest_to_package(g_shared_save, _guest_save_prefix(p.username));
     }
 
-    // 2. Save any active levels other than the host's current level
-    const level_id host_lvl = g_players[0]->current_level;
+    // 2. Save all active in-memory levels that won't be saved by the host's
+    // own _save_game_exit(). Only skip host.current_level when the living host
+    // is still actively present on it inside save_game(); when called from
+    // delete_files() or mp_host_wait_for_guests() (dead/escaped host), that
+    // level may still hold surviving guests and MUST be saved here.
+    const MPPlayer& host = *g_players[0];
+    auto host_lit = g_levels.find(host.current_level);
+    const bool host_will_save_its_level =
+        crawl_state.saving_game
+        && _mp_player_is_saveable(host)
+        && host_lit != g_levels.end()
+        && host_lit->second->players_present.count(0) > 0;
+
     for (auto& kv : g_levels)
     {
-        if (kv.first == host_lvl || kv.second->players_present.empty())
+        if (host_will_save_its_level && kv.first == host.current_level)
             continue;
-        int owner_pid = *kv.second->players_present.begin();
+
+        int owner_pid = -1;
+        for (int pid : kv.second->players_present)
+        {
+            if (pid >= 0 && pid < (int)g_players.size()
+                && _mp_player_is_saveable(*g_players[pid]))
+            {
+                owner_pid = pid;
+                break;
+            }
+        }
+        if (owner_pid < 0 && !kv.second->players_present.empty())
+            owner_pid = *kv.second->players_present.begin();
+        if (owner_pid < 0)
+        {
+            // Level may have just been emptied by mp_handle_disconnect_request()
+            // before the guest's cleanup thread ran save_level() — find its
+            // player so the floor is never lost unsaved.
+            for (size_t i = 0; i < g_players.size(); ++i)
+            {
+                if (g_players[i]->current_level == kv.first && g_players[i]->p_you)
+                {
+                    owner_pid = (int)i;
+                    break;
+                }
+            }
+        }
+        if (owner_pid < 0)
+            continue;
+
         MPContextGuard ctx(owner_pid);
+        // If this level was emptied via mp_handle_disconnect_request(), make
+        // sure env points to the active level before calling save_level().
+        real_env = kv.second->lvl_env.get();
+        real_tile_env = kv.second->lvl_tile_env.get();
+        real_dungeon_events = kv.second->lvl_dungeon_events.get();
         unwind_var<package*> save_guard(you.save, g_shared_save);
         unwind_bool need_save_guard(crawl_state.need_save, true);
         save_level(kv.first);
@@ -2028,7 +2092,7 @@ bool mp_has_other_living_players()
     {
         if (p->id == tl_my_pid)
             continue;
-        if (p->alive && !p->escaped && (p->connected || p->in_dungeon))
+        if (_mp_player_is_living(*p))
             return true;
     }
     return false;
@@ -2038,8 +2102,7 @@ static bool _mp_has_connected_living_guests()
 {
     for (size_t i = 1; i < g_players.size(); ++i)
     {
-        const MPPlayer& p = *g_players[i];
-        if (p.alive && !p.escaped && (p.connected || p.in_dungeon))
+        if (_mp_player_is_living(*g_players[i]))
             return true;
     }
     return false;
@@ -2059,8 +2122,10 @@ void mp_host_wait_for_guests()
         if (lit != g_levels.end())
         {
             MPActiveLevel& lvl = *lit->second;
-            const bool was_last = (lvl.players_present.size() == 1
-                                   && lvl.players_present.count(0) == 1);
+            const bool was_last =
+                lvl.players_present.empty()
+                || (lvl.players_present.size() == 1
+                    && lvl.players_present.count(0) == 1);
             if (was_last && g_shared_save)
             {
                 unwind_var<package*> save_guard(you.save, g_shared_save);
