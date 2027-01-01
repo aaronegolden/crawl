@@ -37,6 +37,9 @@
 #include "mon-death.h"
 #include "mon-transit.h" // untag_followers
 #include "movement.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "mutation.h"
 #include "notes.h"
 #include "orb-type.h"
@@ -310,7 +313,12 @@ void leaving_level_now(dungeon_feature_type stair_used, level_id destination)
     //      on or it will also consume portal entrances.
     if (stair_used == env.grid(you.pos()))
         dungeon_events.fire_position_event(DET_PLAYER_CLIMBS, you.pos());
+#ifdef MULTIPLAYER
+    if (!mp_is_level_shared(level_id::current()))
+        dungeon_events.fire_event(DET_LEAVING_LEVEL);
+#else
     dungeon_events.fire_event(DET_LEAVING_LEVEL);
+#endif
 
     end_terrain_changes(TERRAIN_CHANGE_GOLUBRIA);
     _remove_unstable_monsters();
@@ -1179,6 +1187,10 @@ void floor_transition(dungeon_feature_type how,
     you.trigger_movement_effects(MV_NO_TRAVEL_STOP);
 
     request_autopickup();
+
+#ifdef MULTIPLAYER
+    mp_flush_deferred_more();
+#endif
 }
 
 /**

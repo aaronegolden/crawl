@@ -25,6 +25,9 @@
 #include "macro.h"
 #include "menu.h"
 #include "message.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "mutation.h"
 #include "notes.h"
 #include "output.h"
@@ -1433,6 +1436,9 @@ static int crawl_call_dlua(lua_State *ls)
     if (!code)
         return 0;
 
+#ifdef MULTIPLAYER
+    MPDluaScope mp_dlua_guard;
+#endif
     luaL_loadbuffer(dlua, code, strlen(code), "call_dlua");
     int status = lua_pcall(dlua, 0, LUA_MULTRET, 0);
 

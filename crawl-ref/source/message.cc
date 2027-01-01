@@ -2015,8 +2015,9 @@ static bool _pre_more()
         return true;
 
 #ifdef MULTIPLAYER
-    // Never block in more() when running inside another player's context guard.
-    if (mp_in_foreign_context())
+    // Never block in more() when running inside another player's context guard,
+    // inside shared dlua (non-reentrant across threads), or mid-load_level().
+    if (mp_in_foreign_context() || mp_in_non_yieldable_section())
         return true;
 #endif
 
@@ -2029,6 +2030,16 @@ void more(bool user_forced)
 
     if (!crawl_state.io_inited)
         return;
+#ifdef MULTIPLAYER
+    if (mp_in_foreign_context())
+        return;
+    if (mp_in_non_yieldable_section())
+    {
+        if (user_forced)
+            mp_defer_more(true);
+        return;
+    }
+#endif
     flush_prev_message();
     msgwin.more(false, user_forced);
     clear_messages();

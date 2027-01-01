@@ -2343,7 +2343,11 @@ bool load_level(dungeon_feature_type stair_taken, load_mode_type load_mode,
     // Markers must be activated early, since they may rely on
     // events issued later, e.g. DET_ENTERING_LEVEL or
     // the DET_TURN_ELAPSED from update_level.
-    if (make_changes || load_mode == LOAD_RESTART_GAME)
+    if ((make_changes || load_mode == LOAD_RESTART_GAME)
+#ifdef MULTIPLAYER
+        && !mp_already_loaded
+#endif
+        )
     {
         bool message = !(load_mode == LOAD_RESTART_GAME && descent_peek);
         env.markers.activate_all(message);

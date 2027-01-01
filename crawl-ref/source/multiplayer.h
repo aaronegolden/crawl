@@ -54,6 +54,21 @@ void mp_reacquire_lock_after_io();
 void mp_drain_wakeup_and_redraw();
 void mp_check_pending_death();
 
+// Shared dlua / critical-section guards (dlua is a single Lua VM shared across
+// threads; never release g_mp_mutex while inside dlua or mid-load_level()).
+void mp_dlua_enter();
+void mp_dlua_exit();
+bool mp_in_dlua();
+bool mp_in_non_yieldable_section();
+void mp_defer_more(bool user_forced);
+void mp_flush_deferred_more();
+
+struct MPDluaScope
+{
+    MPDluaScope() { mp_dlua_enter(); }
+    ~MPDluaScope() { mp_dlua_exit(); }
+};
+
 // Guest join / disconnect control messages (from WebTiles server)
 void mp_handle_join_request(const string& username, const string& guest_sock_path);
 void mp_handle_disconnect_request(const string& username);
@@ -73,6 +88,7 @@ void mp_on_save_closed();
 
 // Host survival / guest takeover helpers
 bool mp_has_other_living_players();
+bool mp_has_open_shared_save();
 void mp_host_wait_for_guests();
 
 // Player avatar helpers (remote teammates represented as friendly monsters)
