@@ -331,15 +331,17 @@ static monster* _find_avatar_in_env(crawl_environment& e, int pid)
 static void _remove_avatar_from_env(crawl_environment& e, int pid,
                                     coord_def* out_synced_pos = nullptr)
 {
+    unwind_var<crawl_environment*> env_guard(real_env, &e);
     monster* m = _find_avatar_in_env(e, pid);
     if (!m)
         return;
 
+    const int idx = (int)(m - e.mons.buffer());
     const coord_def mpos = m->pos();
     if (out_synced_pos && in_bounds(mpos))
         *out_synced_pos = mpos;
 
-    if (in_bounds(mpos) && e.mgrid(mpos) == m->mindex())
+    if (in_bounds(mpos) && e.mgrid(mpos) == idx)
         e.mgrid(mpos) = NON_MONSTER;
     m->reset();
 }
@@ -426,6 +428,10 @@ static int _place_or_sync_avatar(crawl_environment& e, MPPlayer& p)
     if (!in_bounds(pos))
         return NON_MONSTER;
 
+    // Ensure monster::mindex(), reset(), set_new_monster_id(), and mid_cache
+    // operate on `e` even when real_env points to another floor or excursion_env!
+    unwind_var<crawl_environment*> env_guard(real_env, &e);
+
     monster* m = _find_avatar_in_env(e, p.id);
     if (!m)
     {
@@ -450,13 +456,17 @@ static int _place_or_sync_avatar(crawl_environment& e, MPPlayer& p)
             p.avatar_mid = m->mid;
         }
         else
+        {
             m->mid = p.avatar_mid;
+            e.mid_cache[m->mid] = free_idx;
+        }
         if (free_idx >= e.max_mon_index)
             e.max_mon_index = free_idx + 1;
     }
     else
     {
-        if (in_bounds(m->pos()) && e.mgrid(m->pos()) == m->mindex())
+        const int old_idx = (int)(m - e.mons.buffer());
+        if (in_bounds(m->pos()) && e.mgrid(m->pos()) == old_idx)
             e.mgrid(m->pos()) = NON_MONSTER;
     }
 
@@ -467,10 +477,12 @@ static int _place_or_sync_avatar(crawl_environment& e, MPPlayer& p)
         p.p_you->position = pos;
     }
 
+    const int idx = (int)(m - e.mons.buffer());
+    ASSERT(idx >= 0 && idx < MAX_MONSTERS);
     _populate_avatar_from_player(*m, p);
     m->set_position(pos);
-    e.mgrid(pos) = m->mindex();
-    return m->mindex();
+    e.mgrid(pos) = idx;
+    return idx;
 }
 
 static void _remap_foes_on_switch(crawl_environment& e,
