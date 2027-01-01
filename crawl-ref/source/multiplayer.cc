@@ -166,6 +166,7 @@ struct MPPlayer
     bool escaped = false;
     bool waiting_for_turn = false;
     bool needs_redraw = false;
+    bool deferred_force_more = false;
 
     // Pending death triggered while another player/monster was acting
     bool pending_death = false;
@@ -234,6 +235,7 @@ std::unique_lock<std::mutex> g_mp_main_lock(g_mp_mutex, std::defer_lock);
 std::condition_variable g_mp_cv;
 
 thread_local int tl_my_pid = 0;
+thread_local int tl_mp_dlua_depth = 0;
 int g_active_pid = 0;
 bool g_mp_initialized = false;
 bool g_mp_shutting_down = false;
@@ -1332,9 +1334,53 @@ int mp_get_wakeup_fd()
     return g_players[tl_my_pid]->wakeup_pipe[0];
 }
 
+void mp_dlua_enter()
+{
+    ++tl_mp_dlua_depth;
+}
+
+void mp_dlua_exit()
+{
+    if (tl_mp_dlua_depth > 0)
+        --tl_mp_dlua_depth;
+}
+
+bool mp_in_dlua()
+{
+    return tl_mp_dlua_depth > 0;
+}
+
+bool mp_in_non_yieldable_section()
+{
+    return g_mp_initialized && (tl_mp_dlua_depth > 0 || you.entering_level);
+}
+
+void mp_defer_more(bool user_forced)
+{
+    if (!g_mp_initialized || !user_forced)
+        return;
+    if (tl_my_pid < 0 || tl_my_pid >= (int)g_players.size())
+        return;
+    g_players[tl_my_pid]->deferred_force_more = true;
+}
+
+void mp_flush_deferred_more()
+{
+    if (!g_mp_initialized || mp_in_foreign_context() || mp_in_non_yieldable_section())
+        return;
+    if (tl_my_pid < 0 || tl_my_pid >= (int)g_players.size())
+        return;
+    MPPlayer& me = *g_players[tl_my_pid];
+    if (!me.deferred_force_more)
+        return;
+    me.deferred_force_more = false;
+    if (me.alive && !me.escaped && !crawl_state.game_crashed && !crawl_state.seen_hups)
+        more(true);
+}
+
 void mp_release_lock_for_io()
 {
-    if (!g_mp_initialized)
+    if (!g_mp_initialized || tl_mp_dlua_depth > 0)
         return;
     if (tl_my_pid == 0)
     {
@@ -1349,7 +1395,7 @@ void mp_release_lock_for_io()
 
 void mp_reacquire_lock_after_io()
 {
-    if (!g_mp_initialized)
+    if (!g_mp_initialized || tl_mp_dlua_depth > 0)
         return;
     if (tl_my_pid == 0)
     {
@@ -2098,6 +2144,11 @@ bool mp_has_other_living_players()
     return false;
 }
 
+bool mp_has_open_shared_save()
+{
+    return g_mp_initialized && g_shared_save != nullptr;
+}
+
 static bool _mp_has_connected_living_guests()
 {
     for (size_t i = 1; i < g_players.size(); ++i)
@@ -2212,7 +2263,10 @@ void mp_host_wait_for_guests()
             mp_on_save_closed();
             delete pkg;
             if (!rename_from.empty() && !rename_to.empty())
-                rename(rename_from.c_str(), rename_to.c_str());
+            {
+                if (rename(rename_from.c_str(), rename_to.c_str()) != 0)
+                    unlink(rename_from.c_str());
+            }
         }
         else
         {
@@ -2520,6 +2574,8 @@ void mp_world_reacts()
         // Live-update all other players on the same level so they see our move immediately
         _wake_players(lit->second->players_present, true, me.id);
     }
+
+    mp_flush_deferred_more();
 }
 
 // =========================================================================

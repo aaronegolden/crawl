@@ -433,7 +433,7 @@ static void _launch_game_loop()
 #ifdef MULTIPLAYER
             if (!mp_is_guest_thread()
                 && ge.exit_reason != game_exit::save
-                && mp_has_other_living_players())
+                && (mp_has_other_living_players() || mp_has_open_shared_save()))
             {
                 mp_host_wait_for_guests();
                 break;

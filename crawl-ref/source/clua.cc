@@ -12,6 +12,9 @@
 #include "l-libs.h"
 #include "maybe-bool.h"
 #include "misc.h" // erase_val
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "options.h"
 #include "state.h"
 #include "stringutil.h"
@@ -560,8 +563,14 @@ int CLua::pcall(int argc, int retc)
         mc.reset(new mouse_control(MOUSE_MODE_NORMAL, false));
 
     // For the dlua state, we use an error handler that saves a stack trace.
+#ifdef MULTIPLAYER
+    unique_ptr<MPDluaScope> mp_dlua_guard;
+#endif
     if (!managed_vm)
     {
+#ifdef MULTIPLAYER
+        mp_dlua_guard = make_unique<MPDluaScope>();
+#endif
         lua_pushcfunction(_state, _clua_trace_handler);
         lua_insert(_state, 1);
         msgh = 1;
