@@ -3821,7 +3821,11 @@ level_excursion::~level_excursion()
         go_to(original);
 
         // Quietly reactivate markers.
+#ifndef MULTIPLAYER
+        // In multiplayer, level_excursion runs in an isolated excursion_env
+        // without unloading the live original level, so its markers remain active.
         env.markers.activate_all(false);
+#endif
     }
 }
 
