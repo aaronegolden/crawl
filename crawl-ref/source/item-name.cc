@@ -2020,10 +2020,30 @@ bool item_type_has_ids(object_class_type base_type)
         || base_type == OBJ_STAVES;
 }
 
+#ifdef QUICK_CRAWL
+static bool _quick_crawl_valid_id_subtype(object_class_type base_type,
+                                          int sub_type)
+{
+    if (!item_type_has_ids(base_type))
+        return false;
+    if (sub_type < 0 || sub_type >= get_max_subtype(base_type))
+        return false;
+    if (base_type == OBJ_JEWELLERY && sub_type >= NUM_RINGS
+        && sub_type < AMU_FIRST_AMULET)
+    {
+        return false;
+    }
+    if (item_type_removed(base_type, sub_type))
+        return false;
+    return true;
+}
+#endif
+
 bool item_type_known(const item_def& item)
 {
 #ifdef QUICK_CRAWL
-    UNUSED(item);
+    if (item_type_has_ids(item.base_type))
+        return _quick_crawl_valid_id_subtype(item.base_type, item.sub_type);
     return true;
 #else
     switch (item.base_type)
@@ -2060,9 +2080,7 @@ bool item_type_known(const item_def& item)
 bool item_type_known(const object_class_type base_type, const int sub_type)
 {
 #ifdef QUICK_CRAWL
-    UNUSED(base_type);
-    UNUSED(sub_type);
-    return true;
+    return _quick_crawl_valid_id_subtype(base_type, sub_type);
 #else
     if (!item_type_has_ids(base_type))
         return false;
