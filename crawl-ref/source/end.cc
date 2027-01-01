@@ -336,9 +336,18 @@ NORETURN void end_game(scorefile_entry &se)
     string fname = morgue_name(you.your_name, se.get_death_time());
     if (!dump_char(fname, true, true, &se))
         mpr("Char dump unsuccessful! Sorry about that.");
-#ifdef USE_TILE_WEB
     else
+    {
+#ifdef USE_TILE_WEB
         tiles.send_dump_info("morgue", fname);
+#endif
+#ifdef MULTIPLAYER
+        mp_record_morgue(fname);
+#endif
+    }
+#ifdef MULTIPLAYER
+    if (!mp_has_other_living_players())
+        mp_finalize_party_chronicle();
 #endif
 
     const game_exit exit_reason = _kill_method_to_exit(death_type);

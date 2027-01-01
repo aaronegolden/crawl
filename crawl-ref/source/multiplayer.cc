@@ -15,6 +15,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <fcntl.h>
 #include <map>
 #include <memory>
@@ -29,6 +30,7 @@
 #include "act-iter.h"
 #include "areas.h"
 #include "branch.h"
+#include "chardump.h"
 #include "cio.h"
 #include "clua.h"
 #include "coordit.h"
@@ -79,6 +81,8 @@
 #include "stash.h"
 #include "state.h"
 #include "stringutil.h"
+#include "syscalls.h"
+#include "tags.h"
 #include "terrain.h"
 #include "tile-env.h"
 #include "tiledoll.h"
@@ -90,6 +94,7 @@
 #include "travel.h"
 #include "ui.h"
 #include "unwind.h"
+#include "version.h"
 #include "view.h"
 #include "viewgeom.h"
 
@@ -172,6 +177,17 @@ struct MPPlayer
     bool pending_death = false;
     kill_method_type pending_death_cause = KILLED_BY_MONSTER;
     string pending_death_source;
+    string friendly_fire_by;
+
+    // Chronicle / party roster metadata
+    string start_species;
+    string start_job;
+    int end_xl = 0;
+    int end_turns = 0;
+    string end_place;
+    string end_outcome;
+    string end_killer;
+    string morgue_file;
 
     // Shared XP earned by teammates, applied safely on this player's own thread
     // so level-up --more-- and stat-gain prompts never run on another thread!
@@ -251,6 +267,248 @@ package* g_shared_save = nullptr;
 static game_state* g_mp_host_crawl_state = nullptr;
 static int g_mp_host_wakeup_write_fd = -1;
 static volatile sig_atomic_t g_mp_seen_hups = 0;
+
+// Party chronicle & structured party-log state (persisted across saves in
+// optional chunk "mp_chron" inside g_shared_save).
+struct MPPartyEvent
+{
+    int64_t ts = 0;
+    string place;
+    string player;
+    int turn = 0;
+    string text;
+};
+
+struct MPRosterRecord
+{
+    string name;
+    bool is_host = false;
+    string species;
+    string job;
+    int xl = 1;
+    int turns = 0;
+    string place;
+    string outcome;
+    string killer;
+    string friendly_fire_by;
+    string morgue_file;
+};
+
+static const size_t MP_MAX_CHRONICLE_EVENTS = 2000;
+static const int MP_CHRONICLE_CHUNK_VERSION = 1;
+int64_t g_mp_session_start = 0;
+bool g_mp_had_multiplayer = false;
+bool g_mp_chronicle_written = false;
+vector<MPPartyEvent> g_mp_party_events;
+vector<MPRosterRecord> g_mp_past_roster;
+
+static string _mp_json_escape(const string& s)
+{
+    string out;
+    out.reserve(s.size() + 8);
+    for (unsigned char c : s)
+    {
+        switch (c)
+        {
+        case '"':  out += "\\\""; break;
+        case '\\': out += "\\\\"; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '\t': out += "\\t"; break;
+        default:
+            if (c < 0x20)
+                out += make_stringf("\\u%04x", (unsigned)c);
+            else
+                out.push_back((char)c);
+            break;
+        }
+    }
+    return out;
+}
+
+static string _mp_format_utc_hms(int64_t ts)
+{
+    time_t t = (time_t)ts;
+    struct tm gm;
+    gmtime_r(&t, &gm);
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%02d:%02d:%02d", gm.tm_hour, gm.tm_min, gm.tm_sec);
+    return buf;
+}
+
+static string _mp_format_utc_iso(int64_t ts)
+{
+    time_t t = (time_t)ts;
+    struct tm gm;
+    gmtime_r(&t, &gm);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d UTC",
+             gm.tm_year + 1900, gm.tm_mon + 1, gm.tm_mday,
+             gm.tm_hour, gm.tm_min, gm.tm_sec);
+    return buf;
+}
+
+static string _mp_format_utc_file_ts(int64_t ts)
+{
+    time_t t = (time_t)ts;
+    struct tm gm;
+    gmtime_r(&t, &gm);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%04d%02d%02d-%02d%02d%02d",
+             gm.tm_year + 1900, gm.tm_mon + 1, gm.tm_mday,
+             gm.tm_hour, gm.tm_min, gm.tm_sec);
+    return buf;
+}
+
+static void _mp_append_chronicle_event(const string& player_name,
+                                       const string& place,
+                                       int turn,
+                                       const string& text)
+{
+    if (text.empty() || g_mp_party_events.size() >= MP_MAX_CHRONICLE_EVENTS)
+        return;
+    if (g_mp_session_start == 0)
+        g_mp_session_start = (int64_t)time(nullptr);
+    MPPartyEvent ev;
+    ev.ts = (int64_t)time(nullptr);
+    ev.place = place.empty() ? "?" : place;
+    ev.player = player_name.empty() ? "?" : player_name;
+    ev.turn = turn;
+    ev.text = text;
+    // Replace newlines with spaces so chronicle table stays single-line per event
+    for (char& ch : ev.text)
+        if (ch == '\n' || ch == '\r')
+            ch = ' ';
+    g_mp_party_events.push_back(std::move(ev));
+}
+
+static MPRosterRecord _mp_snapshot_roster_record(const MPPlayer& p)
+{
+    MPRosterRecord r;
+    r.name = p.username;
+    r.is_host = p.is_host;
+    r.species = !p.start_species.empty() ? p.start_species
+                : (p.p_you ? species::name(p.p_you->species) : "?");
+    r.job = !p.start_job.empty() ? p.start_job
+            : (p.p_you ? get_job_name(p.p_you->char_class) : "?");
+    r.xl = p.end_xl > 0 ? p.end_xl : (p.p_you ? p.p_you->experience_level : 1);
+    r.turns = p.end_turns > 0 ? p.end_turns : (p.p_you ? p.p_you->num_turns : 0);
+    r.place = !p.end_place.empty() ? p.end_place
+              : (p.current_level.is_valid() ? p.current_level.describe() : "D:1");
+    if (!p.end_outcome.empty())
+        r.outcome = p.end_outcome;
+    else if (p.escaped)
+        r.outcome = "escaped";
+    else if (!p.alive)
+        r.outcome = "died";
+    else
+        r.outcome = "survived";
+    r.killer = p.end_killer;
+    r.friendly_fire_by = p.friendly_fire_by;
+    r.morgue_file = p.morgue_file;
+    return r;
+}
+
+static void _mp_save_chronicle_chunk(package* pkg)
+{
+    if (!pkg)
+        return;
+    try
+    {
+        writer outf(pkg, "mp_chron");
+        marshallInt(outf, MP_CHRONICLE_CHUNK_VERSION);
+        marshallInt(outf, g_mp_had_multiplayer ? 1 : 0);
+        marshallInt(outf, (int)(g_mp_session_start >> 32));
+        marshallInt(outf, (int)(g_mp_session_start & 0xffffffff));
+
+        // Combine prior-session ended roster + any ended characters from this session
+        vector<MPRosterRecord> ended = g_mp_past_roster;
+        for (const auto& p : g_players)
+        {
+            if (p->character_ready && (!p->alive || p->escaped))
+                ended.push_back(_mp_snapshot_roster_record(*p));
+        }
+        marshallInt(outf, (int)ended.size());
+        for (const auto& r : ended)
+        {
+            marshallString(outf, r.name);
+            marshallInt(outf, r.is_host ? 1 : 0);
+            marshallString(outf, r.species);
+            marshallString(outf, r.job);
+            marshallInt(outf, r.xl);
+            marshallInt(outf, r.turns);
+            marshallString(outf, r.place);
+            marshallString(outf, r.outcome);
+            marshallString(outf, r.killer);
+            marshallString(outf, r.friendly_fire_by);
+            marshallString(outf, r.morgue_file);
+        }
+
+        marshallInt(outf, (int)g_mp_party_events.size());
+        for (const auto& ev : g_mp_party_events)
+        {
+            marshallInt(outf, (int)(ev.ts >> 32));
+            marshallInt(outf, (int)(ev.ts & 0xffffffff));
+            marshallString(outf, ev.place);
+            marshallString(outf, ev.player);
+            marshallInt(outf, ev.turn);
+            marshallString(outf, ev.text);
+        }
+    }
+    catch (...) {}
+}
+
+static void _mp_load_chronicle_chunk(package* pkg)
+{
+    if (!pkg || !pkg->has_chunk("mp_chron"))
+        return;
+    try
+    {
+        reader inf(pkg, "mp_chron");
+        const int ver = unmarshallInt(inf);
+        if (ver != MP_CHRONICLE_CHUNK_VERSION)
+            return;
+        g_mp_had_multiplayer = (unmarshallInt(inf) != 0);
+        const uint64_t hi = (uint32_t)unmarshallInt(inf);
+        const uint64_t lo = (uint32_t)unmarshallInt(inf);
+        g_mp_session_start = (int64_t)((hi << 32) | lo);
+
+        g_mp_past_roster.clear();
+        const int nroster = unmarshallInt(inf);
+        for (int i = 0; i < nroster && i < 256; ++i)
+        {
+            MPRosterRecord r;
+            r.name = unmarshallString(inf);
+            r.is_host = (unmarshallInt(inf) != 0);
+            r.species = unmarshallString(inf);
+            r.job = unmarshallString(inf);
+            r.xl = unmarshallInt(inf);
+            r.turns = unmarshallInt(inf);
+            r.place = unmarshallString(inf);
+            r.outcome = unmarshallString(inf);
+            r.killer = unmarshallString(inf);
+            r.friendly_fire_by = unmarshallString(inf);
+            r.morgue_file = unmarshallString(inf);
+            g_mp_past_roster.push_back(std::move(r));
+        }
+
+        g_mp_party_events.clear();
+        const int nevs = unmarshallInt(inf);
+        for (int i = 0; i < nevs && i < (int)MP_MAX_CHRONICLE_EVENTS; ++i)
+        {
+            MPPartyEvent ev;
+            const uint64_t ehi = (uint32_t)unmarshallInt(inf);
+            const uint64_t elo = (uint32_t)unmarshallInt(inf);
+            ev.ts = (int64_t)((ehi << 32) | elo);
+            ev.place = unmarshallString(inf);
+            ev.player = unmarshallString(inf);
+            ev.turn = unmarshallInt(inf);
+            ev.text = unmarshallString(inf);
+            g_mp_party_events.push_back(std::move(ev));
+        }
+    }
+    catch (...) {}
+}
 
 static void _mp_block_process_signals()
 {
@@ -838,15 +1096,36 @@ static void _guest_thread_main(int pid)
             const string dir = get_parent_directory(SysEnv.crawl_rc);
             guest_macro_dir = catpath(dir, me.username + ".macro");
         }
+        string guest_morgue_dir;
+        if (!SysEnv.morgue_dir.empty())
+        {
+            string m = SysEnv.morgue_dir;
+            while (m.size() > 1 && m.back() == FILE_SEPARATOR)
+                m.pop_back();
+            const string base = get_parent_directory(m);
+            guest_morgue_dir = catpath(base, me.username);
+        }
+        else if (!SysEnv.crawl_rc.empty())
+        {
+            const string dir = get_parent_directory(SysEnv.crawl_rc);
+            guest_morgue_dir = catpath(dir, me.username);
+        }
         unwind_var<string> rc_guard(SysEnv.crawl_rc,
                                     (!guest_rc.empty() && file_exists(guest_rc))
                                         ? guest_rc : "");
         unwind_var<string> macro_guard(SysEnv.macro_dir, guest_macro_dir);
+        unwind_var<string> morgue_guard(SysEnv.morgue_dir, guest_morgue_dir);
         init_keybindings();
         read_init_file(true);
         Options.fixup_options();
         if (!guest_macro_dir.empty())
             Options.macro_dir = guest_macro_dir;
+        if (!guest_morgue_dir.empty())
+        {
+            Options.morgue_dir = guest_morgue_dir;
+            string mk = guest_morgue_dir;
+            check_mkdir("Morgue directory", &mk, true);
+        }
         Options.game.name = me.username;
         Options.no_save = true;
         macro_init();
@@ -973,6 +1252,16 @@ static void _guest_thread_main(int pid)
     }
     me.current_level = spawn_lvl;
     me.in_dungeon = true;
+    me.start_species = species::name(you.species);
+    me.start_job = get_job_name(you.char_class);
+    g_mp_had_multiplayer = true;
+    g_mp_chronicle_written = false;
+    _mp_append_chronicle_event(
+        me.username, spawn_lvl.describe(), you.num_turns,
+        make_stringf(restored_guest ? "Rejoined the party as a %s %s (XL %d)."
+                                    : "Joined the party as a %s %s.",
+                     me.start_species.c_str(), me.start_job.c_str(),
+                     you.experience_level));
     crawl_state.game_started = true;
     crawl_state.need_save = true;
 
@@ -1261,11 +1550,23 @@ void mp_host_entered_dungeon()
     host.username = you.your_name;
     host.in_dungeon = true;
     host.current_level = level_id::current();
+    host.start_species = species::name(you.species);
+    host.start_job = get_job_name(you.char_class);
     host.player_doll_base = player_doll;
     host.equipped_doll = player_doll;
     fill_doll_equipment(host.equipped_doll);
     host.has_equipped_doll = true;
     g_shared_save = you.save;
+    if (g_mp_session_start == 0)
+        g_mp_session_start = (int64_t)time(nullptr);
+    _mp_load_chronicle_chunk(g_shared_save);
+    if (g_mp_party_events.empty())
+    {
+        _mp_append_chronicle_event(
+            host.username, host.current_level.describe(), you.num_turns,
+            make_stringf("Began the quest for the Orb as a %s %s.",
+                         host.start_species.c_str(), host.start_job.c_str()));
+    }
 
     // Seed shared party state from host
     g_shared_gold = you.gold;
@@ -1762,6 +2063,11 @@ void mp_handle_disconnect_request(const string& username)
             }
             _signal_wakeup(*p);
             g_mp_cv.notify_all();
+            _mp_append_chronicle_event(
+                username,
+                p->current_level.is_valid() ? p->current_level.describe() : "?",
+                p->p_you ? p->p_you->num_turns : 0,
+                "Disconnected.");
             mp_broadcast_message(make_stringf("<yellow>%s disconnected.</yellow>",
                                               username.c_str()),
                                  p->id);
@@ -2153,6 +2459,8 @@ void mp_save_all_guests_and_levels()
 
     if (g_active_pid != orig_pid)
         _mp_switch_to(orig_pid);
+
+    _mp_save_chronicle_chunk(g_shared_save);
 }
 
 void mp_on_save_closed()
@@ -2303,7 +2611,8 @@ void mp_host_wait_for_guests()
         }
         else
         {
-            // Whole party died or escaped -> permadeath, remove savefile!
+            // Whole party died or escaped -> permadeath, finalize chronicle and remove savefile!
+            mp_finalize_party_chronicle();
             mp_on_save_closed();
             pkg->unlink();
             delete pkg;
@@ -2375,6 +2684,10 @@ int mp_avatar_hurt(monster& avatar, const actor* agent, int amount,
         target.pending_death = true;
         target.pending_death_cause = kill_type;
         target.pending_death_source = attacker_name;
+        if (agent && agent->is_player())
+            target.friendly_fire_by = mp_current_player_name();
+        else
+            target.friendly_fire_by.clear();
         avatar.hit_points = 0;
         // Clear avatar from grid so monsters stop hitting a fallen player
         if (in_bounds(avatar.pos()) && env.mgrid(avatar.pos()) == avatar.mindex())
@@ -2821,9 +3134,27 @@ void mp_notify_player_died(kill_method_type kill_type, const string& killer_name
         return;
 
     MPPlayer& me = *g_players[tl_my_pid];
+    me.end_xl = you.experience_level;
+    me.end_turns = you.num_turns;
+    me.end_place = level_id::current().is_valid()
+                   ? level_id::current().describe()
+                   : (me.current_level.is_valid() ? me.current_level.describe() : "?");
+    if (me.start_species.empty())
+        me.start_species = species::name(you.species);
+    if (me.start_job.empty())
+        me.start_job = get_job_name(you.char_class);
+
     if (kill_type == KILLED_BY_WINNING)
     {
         me.escaped = true;
+        me.end_outcome = "escaped";
+        me.end_killer.clear();
+        me.friendly_fire_by.clear();
+        _mp_append_chronicle_event(
+            mp_current_player_name(), me.end_place, me.end_turns,
+            make_stringf("Escaped with the Orb of Zot! (XL %d, %d rune%s)",
+                         me.end_xl, (int)you.runes.count(),
+                         you.runes.count() == 1 ? "" : "s"));
         if (!me.is_host && g_shared_save)
         {
             mp_delete_guest_from_package(g_shared_save, _guest_save_prefix(me.username));
@@ -2849,6 +3180,12 @@ void mp_notify_player_died(kill_method_type kill_type, const string& killer_name
     else if (kill_type == KILLED_BY_LEAVING)
     {
         me.escaped = true;
+        me.end_outcome = "left";
+        me.end_killer.clear();
+        me.friendly_fire_by.clear();
+        _mp_append_chronicle_event(
+            mp_current_player_name(), me.end_place, me.end_turns,
+            make_stringf("Left the dungeon early (XL %d).", me.end_xl));
         if (!me.is_host && g_shared_save)
         {
             mp_delete_guest_from_package(g_shared_save, _guest_save_prefix(me.username));
@@ -2861,6 +3198,17 @@ void mp_notify_player_died(kill_method_type kill_type, const string& killer_name
     else
     {
         me.alive = false;
+        me.end_outcome = (kill_type == KILLED_BY_QUITTING) ? "quit" : "died";
+        me.end_killer = killer_name;
+        if (kill_type == KILLED_BY_QUITTING)
+            me.friendly_fire_by.clear();
+        if (!me.friendly_fire_by.empty())
+        {
+            _mp_append_chronicle_event(
+                mp_current_player_name(), me.end_place, me.end_turns,
+                make_stringf("Killed by teammate %s! (XL %d)",
+                             me.friendly_fire_by.c_str(), me.end_xl));
+        }
         if (!me.is_host && g_shared_save)
         {
             mp_delete_guest_from_package(g_shared_save, _guest_save_prefix(me.username));
@@ -2883,6 +3231,182 @@ void mp_notify_player_died(kill_method_type kill_type, const string& killer_name
         _wake_players(lvl.players_present, true, me.id);
     }
     g_mp_cv.notify_all();
+}
+
+void mp_record_note(const string& place, int turn, const string& text)
+{
+    if (!g_mp_initialized || text.empty())
+        return;
+    _mp_append_chronicle_event(mp_current_player_name(), place, turn, text);
+}
+
+void mp_record_morgue(const string& morgue_basename)
+{
+    if (!g_mp_initialized || tl_my_pid < 0 || tl_my_pid >= (int)g_players.size())
+        return;
+    g_players[tl_my_pid]->morgue_file = morgue_basename + ".txt";
+}
+
+void mp_finalize_party_chronicle()
+{
+    if (!g_mp_initialized || !g_mp_had_multiplayer || g_mp_chronicle_written)
+        return;
+    g_mp_chronicle_written = true;
+
+    const int64_t end_ts = (int64_t)time(nullptr);
+    const int64_t start_ts = g_mp_session_start ? g_mp_session_start : end_ts;
+    const string host_name = (!g_players.empty() && !g_players[0]->username.empty())
+                             ? g_players[0]->username : "party";
+
+    // Build complete roster: prior-session ended members + all session characters
+    vector<MPRosterRecord> roster = g_mp_past_roster;
+    for (const auto& p : g_players)
+    {
+        if (!p->character_ready && p->end_outcome.empty())
+            continue;
+        roster.push_back(_mp_snapshot_roster_record(*p));
+    }
+
+    int escaped_cnt = 0;
+    int died_cnt = 0;
+    for (const auto& r : roster)
+    {
+        if (r.outcome == "escaped")
+            ++escaped_cnt;
+        else if (r.outcome == "died" || r.outcome == "quit")
+            ++died_cnt;
+    }
+
+    string outcome_summary;
+    if (escaped_cnt > 0 && died_cnt == 0)
+        outcome_summary = make_stringf("Full Party Victory (%d/%d escaped with the Orb!)",
+                                       escaped_cnt, (int)roster.size());
+    else if (escaped_cnt > 0)
+        outcome_summary = make_stringf("Partial Escape (%d/%d escaped with the Orb, %d fallen)",
+                                       escaped_cnt, (int)roster.size(), died_cnt);
+    else
+        outcome_summary = make_stringf("Party Defeated (0/%d escaped)", (int)roster.size());
+
+    // Place party chronicles in <morgue_parent>/parties/ (on prod: /data/rcs/parties/)
+    string mdir = morgue_directory();
+    while (mdir.size() > 1 && mdir.back() == FILE_SEPARATOR)
+        mdir.pop_back();
+    string base_dir = !mdir.empty() ? get_parent_directory(mdir) : "";
+    if (base_dir.empty())
+        base_dir = ".";
+    string parties_dir = catpath(base_dir, "parties");
+    check_mkdir("Parties directory", &parties_dir, true);
+
+    const string safe_host = strip_filename_unsafe_chars(host_name);
+    const string chron_filename = make_stringf("party-%s-%s.txt",
+                                               _mp_format_utc_file_ts(end_ts).c_str(),
+                                               safe_host.c_str());
+    const string chron_path = catpath(parties_dir, chron_filename);
+
+    const int num_runes = (int)g_shared_runes.count();
+#ifdef QUICK_CRAWL
+    const bool is_quick = true;
+    const string mode_label = string("Quick Crawl ") + Version::Long;
+#else
+    const bool is_quick = false;
+    const string mode_label = string("DCSS ") + Version::Long;
+#endif
+
+    // 1. Write human-readable party narrative (.txt)
+    if (FILE* f = fopen_u(chron_path.c_str(), "w"))
+    {
+        fprintf(f, "======================================================================\n");
+        fprintf(f, "Multi-Crawl Party Chronicle\n");
+        fprintf(f, "======================================================================\n");
+        fprintf(f, "Mode:     %s\n", mode_label.c_str());
+        fprintf(f, "Seed:     %" PRIu64 "\n", crawl_state.seed);
+        fprintf(f, "Host:     %s\n", host_name.c_str());
+        fprintf(f, "Outcome:  %s\n", outcome_summary.c_str());
+        fprintf(f, "Started:  %s\n", _mp_format_utc_iso(start_ts).c_str());
+        fprintf(f, "Ended:    %s\n", _mp_format_utc_iso(end_ts).c_str());
+        fprintf(f, "Runes:    %d   |   Orb: %s\n", num_runes, g_shared_orb ? "Yes" : "No");
+        fprintf(f, "\nParty Roster (%zu character%s):\n",
+                roster.size(), roster.size() == 1 ? "" : "s");
+        for (const auto& r : roster)
+        {
+            string fate;
+            if (r.outcome == "escaped")
+                fate = "Escaped with the Orb";
+            else if (r.outcome == "left")
+                fate = "Left the dungeon early";
+            else if (r.outcome == "quit")
+                fate = "Quit";
+            else if (!r.friendly_fire_by.empty())
+                fate = "Killed by teammate " + r.friendly_fire_by;
+            else if (!r.killer.empty())
+                fate = "Killed by " + r.killer;
+            else
+                fate = r.outcome;
+
+            fprintf(f, "  * %-14s (%s) - %s %s, XL %d, %s (%d turn%s) - %s",
+                    r.name.c_str(), r.is_host ? "Host" : "Guest",
+                    r.species.c_str(), r.job.c_str(),
+                    r.xl, r.place.c_str(), r.turns, r.turns == 1 ? "" : "s",
+                    fate.c_str());
+            if (!r.morgue_file.empty())
+                fprintf(f, " [morgue/%s/%s]", r.name.c_str(), r.morgue_file.c_str());
+            fprintf(f, "\n");
+        }
+
+        fprintf(f, "\nChronicle (%zu events):\n", g_mp_party_events.size());
+        fprintf(f, "Time UTC | Place   | Player         | Event\n");
+        fprintf(f, "---------+---------+----------------+-----------------------------------------\n");
+        for (const auto& ev : g_mp_party_events)
+        {
+            fprintf(f, "%s | %-7s | %-14s | %s\n",
+                    _mp_format_utc_hms(ev.ts).c_str(),
+                    ev.place.c_str(),
+                    ev.player.c_str(),
+                    ev.text.c_str());
+        }
+        fprintf(f, "======================================================================\n");
+        fclose(f);
+    }
+
+    // 2. Append structured JSONL summary (party-log.jsonl) for future stats/leaderboards
+    const string jsonl_path = catpath(parties_dir, "party-log.jsonl");
+    if (FILE* jf = fopen_u(jsonl_path.c_str(), "a"))
+    {
+        fprintf(jf, "{\"started_utc\":%" PRId64 ",\"ended_utc\":%" PRId64
+                    ",\"version\":\"%s\",\"quick_crawl\":%s,\"seed\":\"%" PRIu64 "\""
+                    ",\"host\":\"%s\",\"outcome\":\"%s\",\"escaped\":%d,\"died\":%d"
+                    ",\"total_chars\":%zu,\"runes\":%d,\"orb\":%s"
+                    ",\"chronicle\":\"%s\",\"roster\":[",
+                start_ts, end_ts,
+                _mp_json_escape(Version::Long).c_str(),
+                is_quick ? "true" : "false",
+                crawl_state.seed,
+                _mp_json_escape(host_name).c_str(),
+                _mp_json_escape(outcome_summary).c_str(),
+                escaped_cnt, died_cnt, roster.size(), num_runes,
+                g_shared_orb ? "true" : "false",
+                _mp_json_escape(chron_filename).c_str());
+        for (size_t i = 0; i < roster.size(); ++i)
+        {
+            const auto& r = roster[i];
+            fprintf(jf, "%s{\"name\":\"%s\",\"is_host\":%s,\"species\":\"%s\",\"job\":\"%s\""
+                        ",\"xl\":%d,\"turns\":%d,\"place\":\"%s\",\"outcome\":\"%s\""
+                        ",\"killer\":\"%s\",\"friendly_fire_by\":\"%s\",\"morgue\":\"%s\"}",
+                    i ? "," : "",
+                    _mp_json_escape(r.name).c_str(),
+                    r.is_host ? "true" : "false",
+                    _mp_json_escape(r.species).c_str(),
+                    _mp_json_escape(r.job).c_str(),
+                    r.xl, r.turns,
+                    _mp_json_escape(r.place).c_str(),
+                    _mp_json_escape(r.outcome).c_str(),
+                    _mp_json_escape(r.killer).c_str(),
+                    _mp_json_escape(r.friendly_fire_by).c_str(),
+                    _mp_json_escape(r.morgue_file).c_str());
+        }
+        fprintf(jf, "]}\n");
+        fclose(jf);
+    }
 }
 
 void mp_broadcast_message(const string& msg, int exclude_pid)

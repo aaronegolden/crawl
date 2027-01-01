@@ -16,6 +16,9 @@
 #include "hiscores.h"
 #include "item-prop.h" // gem_adj
 #include "message.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "mutation.h"
 #include "options.h"
 #include "religion.h"
@@ -562,6 +565,10 @@ void take_note(const Note& note, bool force)
     {
         note_list.push_back(note);
         note.check_milestone();
+#ifdef MULTIPLAYER
+        mp_record_note(note.place.describe(), note.turn,
+                       note.describe(false, false, true));
+#endif
     }
 }
 
