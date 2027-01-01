@@ -431,12 +431,21 @@ static void _launch_game_loop()
             game_ended = true;
             crawl_state.last_game_exit = ge;
 #ifdef MULTIPLAYER
-            if (!mp_is_guest_thread()
-                && ge.exit_reason != game_exit::save
-                && (mp_has_other_living_players() || mp_has_open_shared_save()))
+            if (!mp_is_guest_thread())
             {
-                mp_host_wait_for_guests();
-                break;
+                if (ge.exit_reason != game_exit::save
+                    && (mp_has_other_living_players() || mp_has_open_shared_save()))
+                {
+                    mp_host_wait_for_guests();
+                    break;
+                }
+                if (mp_is_active_multiplayer())
+                {
+                    // Join all guest threads BEFORE _reset_game() tears down
+                    // shared globals (dlua, mpr streams, StashTrack, travel_cache).
+                    mp_shutdown();
+                    break;
+                }
             }
 #endif
             _reset_game();

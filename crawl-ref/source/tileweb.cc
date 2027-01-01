@@ -207,6 +207,13 @@ bool TilesFramework::initialise()
 
     if (m_await_connection)
         _await_connection();
+#ifdef MULTIPLAYER
+    if (mp_should_abort_io())
+    {
+        shutdown();
+        return false;
+    }
+#endif
 
     _send_version();
     send_exit_reason("unknown");
@@ -382,6 +389,8 @@ void TilesFramework::_await_connection()
     while (m_dest_addrs.size() == 0)
     {
 #ifdef MULTIPLAYER
+        if (mp_should_abort_io())
+            return;
         int sock = m_sock;
         int wfd = mp_get_wakeup_fd();
         mp_release_lock_for_io();
@@ -397,11 +406,15 @@ void TilesFramework::_await_connection()
         }
         int r = select(maxfd + 1, &fds, nullptr, nullptr, nullptr);
         mp_reacquire_lock_after_io();
+        if (mp_should_abort_io())
+            return;
         if (r <= 0)
             continue;
         if (wfd >= 0 && FD_ISSET(wfd, &fds))
         {
             mp_drain_wakeup_and_redraw();
+            if (mp_should_abort_io())
+                return;
             if (!FD_ISSET(sock, &fds))
                 continue;
         }
@@ -842,6 +855,8 @@ wint_t TilesFramework::await_input(bool(*has_console_input)())
 #ifdef MULTIPLAYER
         if (!is_guest && mp_host_seen_hups())
             return 0;
+        if (is_guest && mp_should_abort_io())
+            mp_drain_wakeup_and_redraw();
 #endif
         if (result == -1 && errno == EINTR || result == 0)
             continue;

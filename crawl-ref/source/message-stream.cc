@@ -23,6 +23,8 @@ namespace msg
 
     void initialise_mpr_streams()
     {
+        if (!stream_ptrs.empty())
+            return;
         for (int i = 0; i < NUM_MESSAGE_CHANNELS; ++i)
         {
             mpr_stream_buf* pmsb =

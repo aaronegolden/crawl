@@ -101,6 +101,8 @@
 // Defined in main.cc
 void world_reacts();
 
+static void _mp_write_party_chronicle(bool finalized, bool saved_paused);
+
 namespace {
 
 // Per-player volatile state on a shared floor.
@@ -167,6 +169,7 @@ struct MPPlayer
     string socket_path;
     bool is_host = false;
     bool connected = true;
+    uint64_t connection_gen = 0;
     bool character_ready = false;
     bool in_dungeon = false;
     bool alive = true;
@@ -254,6 +257,7 @@ std::unique_lock<std::mutex> g_mp_main_lock(g_mp_mutex, std::defer_lock);
 std::condition_variable g_mp_cv;
 
 thread_local int tl_my_pid = 0;
+thread_local uint64_t tl_my_gen = 0;
 thread_local int tl_mp_dlua_depth = 0;
 int g_active_pid = 0;
 bool g_mp_initialized = false;
@@ -297,10 +301,12 @@ struct MPRosterRecord
 };
 
 static const size_t MP_MAX_CHRONICLE_EVENTS = 2000;
-static const int MP_CHRONICLE_CHUNK_VERSION = 1;
+static const int MP_CHRONICLE_CHUNK_VERSION = 2;
 int64_t g_mp_session_start = 0;
+int64_t g_mp_last_chronicle_write = 0;
 bool g_mp_had_multiplayer = false;
 bool g_mp_chronicle_written = false;
+string g_mp_chronicle_filename;
 vector<MPPartyEvent> g_mp_party_events;
 vector<MPRosterRecord> g_mp_past_roster;
 
@@ -382,6 +388,11 @@ static void _mp_append_chronicle_event(const string& player_name,
         if (ch == '\n' || ch == '\r')
             ch = ' ';
     g_mp_party_events.push_back(std::move(ev));
+    if (g_mp_had_multiplayer && !g_mp_chronicle_written
+        && (ev.ts - g_mp_last_chronicle_write) >= 5)
+    {
+        _mp_write_party_chronicle(false, false);
+    }
 }
 
 static MPRosterRecord _mp_snapshot_roster_record(const MPPlayer& p)
@@ -403,8 +414,10 @@ static MPRosterRecord _mp_snapshot_roster_record(const MPPlayer& p)
         r.outcome = "escaped";
     else if (!p.alive)
         r.outcome = "died";
+    else if (!p.connected)
+        r.outcome = "disconnected";
     else
-        r.outcome = "survived";
+        r.outcome = "alive";
     r.killer = p.end_killer;
     r.friendly_fire_by = p.friendly_fire_by;
     r.morgue_file = p.morgue_file;
@@ -456,6 +469,7 @@ static void _mp_save_chronicle_chunk(package* pkg)
             marshallInt(outf, ev.turn);
             marshallString(outf, ev.text);
         }
+        marshallString(outf, g_mp_chronicle_filename);
     }
     catch (...) {}
 }
@@ -468,7 +482,7 @@ static void _mp_load_chronicle_chunk(package* pkg)
     {
         reader inf(pkg, "mp_chron");
         const int ver = unmarshallInt(inf);
-        if (ver != MP_CHRONICLE_CHUNK_VERSION)
+        if (ver != 1 && ver != MP_CHRONICLE_CHUNK_VERSION)
             return;
         g_mp_had_multiplayer = (unmarshallInt(inf) != 0);
         const uint64_t hi = (uint32_t)unmarshallInt(inf);
@@ -508,6 +522,8 @@ static void _mp_load_chronicle_chunk(package* pkg)
             ev.text = unmarshallString(inf);
             g_mp_party_events.push_back(std::move(ev));
         }
+        if (ver >= 2)
+            g_mp_chronicle_filename = unmarshallString(inf);
     }
     catch (...) {}
 }
@@ -1056,12 +1072,15 @@ static void _sync_shared_state_to_new_player()
     mp_sync_worldgen_before_builder();
 }
 
-static void _guest_thread_main(int pid)
+static void _guest_thread_main(int pid, uint64_t my_gen)
 {
     _mp_block_process_signals();
     tl_my_pid = pid;
+    tl_my_gen = my_gen;
 
     std::unique_lock<std::mutex> lock(g_mp_mutex);
+    try
+    {
     _mp_switch_to(pid);
 
     MPPlayer& me = *g_players[pid];
@@ -1075,7 +1094,8 @@ static void _guest_thread_main(int pid)
     if (!tiles.initialise())
     {
         me.alive = false;
-        me.connected = false;
+        if (me.connection_gen == my_gen)
+            me.connected = false;
         return;
     }
 
@@ -1270,6 +1290,7 @@ static void _guest_thread_main(int pid)
                                     : "Joined the party as a %s %s.",
                      me.start_species.c_str(), me.start_job.c_str(),
                      you.experience_level));
+    _mp_write_party_chronicle(false, false);
     crawl_state.game_started = true;
     crawl_state.need_save = true;
 
@@ -1415,11 +1436,13 @@ static void _guest_thread_main(int pid)
             me.escaped = true;
         else if (ge.exit_reason == game_exit::death || ge.exit_reason == game_exit::quit)
             me.alive = false;
-        me.connected = false;
+        if (me.connection_gen == my_gen)
+            me.connected = false;
     }
     catch (...)
     {
-        me.connected = false;
+        if (me.connection_gen == my_gen)
+            me.connected = false;
     }
 
     // Cleanly exit immediately if host is shutting down (host already saved us!)
@@ -1476,6 +1499,20 @@ static void _guest_thread_main(int pid)
     tiles.shutdown();
     _signal_wakeup(*g_players[0]);
     g_mp_cv.notify_all();
+    }
+    catch (...)
+    {
+        if (pid >= 0 && pid < (int)g_players.size())
+        {
+            MPPlayer& me = *g_players[pid];
+            if (me.connection_gen == my_gen)
+                me.connected = false;
+            me.in_dungeon = false;
+            if (g_active_pid == pid)
+                tiles.shutdown();
+        }
+        g_mp_cv.notify_all();
+    }
 }
 
 } // anonymous namespace
@@ -1574,6 +1611,10 @@ void mp_host_entered_dungeon()
             host.username, host.current_level.describe(), you.num_turns,
             make_stringf("Began the quest for the Orb as a %s %s.",
                          host.start_species.c_str(), host.start_job.c_str()));
+    }
+    else if (g_mp_had_multiplayer)
+    {
+        _mp_write_party_chronicle(false, false);
     }
 
     // Seed shared party state from host
@@ -1784,6 +1825,21 @@ static void _apply_pending_shared_exp(MPPlayer& me)
     me.needs_redraw = true;
 }
 
+bool mp_should_abort_io()
+{
+    if (!g_mp_initialized)
+        return false;
+    if (g_mp_shutting_down)
+        return true;
+    if (mp_is_guest_thread())
+    {
+        const MPPlayer& me = *g_players[tl_my_pid];
+        if (!me.connected || me.connection_gen != tl_my_gen)
+            return true;
+    }
+    return false;
+}
+
 void mp_drain_wakeup_and_redraw()
 {
     if (!g_mp_initialized)
@@ -1791,8 +1847,12 @@ void mp_drain_wakeup_and_redraw()
     MPPlayer& me = *g_players[tl_my_pid];
     _drain_wakeup(me);
 
-    if (mp_is_guest_thread() && (!me.connected || g_mp_shutting_down))
-        game_ended(game_exit::save);
+    if (mp_is_guest_thread() && mp_should_abort_io())
+    {
+        if (crawl_state.io_inited)
+            game_ended(game_exit::save);
+        return;
+    }
 
     mp_check_pending_death();
 
@@ -1858,18 +1918,23 @@ void mp_handle_join_request(const string& username, const string& guest_sock_pat
                 p->worker.detach();
 
             int rpid = p->id;
-            p->worker = std::thread([rpid, guest_sock_path]() {
+            const uint64_t my_gen = ++p->connection_gen;
+            p->worker = std::thread([rpid, my_gen, guest_sock_path]() {
                 _mp_block_process_signals();
                 tl_my_pid = rpid;
+                tl_my_gen = my_gen;
                 std::unique_lock<std::mutex> lock(g_mp_mutex);
+                try
+                {
                 MPPlayer& rp = *g_players[rpid];
                 // Wait for previous worker thread (if still shutting down) to finish detaching
-                while (rp.in_dungeon && !g_mp_shutting_down)
+                while (rp.in_dungeon && !g_mp_shutting_down && rp.connection_gen == my_gen)
                     g_mp_cv.wait(lock);
-                if (g_mp_shutting_down || !rp.connected)
+                if (g_mp_shutting_down || !rp.connected || rp.connection_gen != my_gen)
                     return;
 
                 _mp_switch_to(rpid);
+                crawl_state.io_inited = false;
                 // Reset TilesFramework so the reconnecting WebTiles client receives
                 // a full map, player state, doll, and client_path (no stale diff cache!)
                 {
@@ -1881,9 +1946,11 @@ void mp_handle_join_request(const string& username, const string& guest_sock_pat
                 tiles.m_await_connection = true;
                 if (!tiles.initialise())
                 {
-                    rp.connected = false;
+                    if (rp.connection_gen == my_gen)
+                        rp.connected = false;
                     return;
                 }
+                crawl_state.io_inited = true;
                 crawl_view.init_geometry();
                 tiles.resize();
                 // Re-insert into saved level (or reload from shared save if evicted!)
@@ -1950,11 +2017,13 @@ void mp_handle_join_request(const string& username, const string& guest_sock_pat
                         rp.escaped = true;
                     else if (ge.exit_reason == game_exit::death || ge.exit_reason == game_exit::quit)
                         rp.alive = false;
-                    rp.connected = false;
+                    if (rp.connection_gen == my_gen)
+                        rp.connected = false;
                 }
                 catch (...)
                 {
-                    rp.connected = false;
+                    if (rp.connection_gen == my_gen)
+                        rp.connected = false;
                 }
 
                 _mp_switch_to(rpid);
@@ -2005,6 +2074,20 @@ void mp_handle_join_request(const string& username, const string& guest_sock_pat
                 tiles.shutdown();
                 _signal_wakeup(*g_players[0]);
                 g_mp_cv.notify_all();
+                }
+                catch (...)
+                {
+                    if (rpid >= 0 && rpid < (int)g_players.size())
+                    {
+                        MPPlayer& rp = *g_players[rpid];
+                        if (rp.connection_gen == my_gen)
+                            rp.connected = false;
+                        rp.in_dungeon = false;
+                        if (g_active_pid == rpid)
+                            tiles.shutdown();
+                    }
+                    g_mp_cv.notify_all();
+                }
             });
             return;
         }
@@ -2018,6 +2101,7 @@ void mp_handle_join_request(const string& username, const string& guest_sock_pat
     guest->socket_path = guest_sock_path;
     guest->is_host = false;
     guest->connected = true;
+    const uint64_t my_gen = ++guest->connection_gen;
     guest->alive = true;
 
     guest->p_you = new player();
@@ -2047,7 +2131,7 @@ void mp_handle_join_request(const string& username, const string& guest_sock_pat
     guest->p_tiles->m_wakeup_fd = guest->wakeup_pipe[0];
 
     g_players.push_back(std::move(guest));
-    g_players[pid]->worker = std::thread(_guest_thread_main, pid);
+    g_players[pid]->worker = std::thread(_guest_thread_main, pid, my_gen);
 }
 
 void mp_handle_disconnect_request(const string& username)
@@ -2076,6 +2160,7 @@ void mp_handle_disconnect_request(const string& username)
                 p->current_level.is_valid() ? p->current_level.describe() : "?",
                 p->p_you ? p->p_you->num_turns : 0,
                 "Disconnected.");
+            _mp_write_party_chronicle(false, false);
             mp_broadcast_message(make_stringf("<yellow>%s disconnected.</yellow>",
                                               username.c_str()),
                                  p->id);
@@ -2469,6 +2554,8 @@ void mp_save_all_guests_and_levels()
         _mp_switch_to(orig_pid);
 
     _mp_save_chronicle_chunk(g_shared_save);
+    if (g_mp_had_multiplayer && !g_mp_chronicle_written)
+        _mp_write_party_chronicle(false, true);
 }
 
 void mp_on_save_closed()
@@ -3253,6 +3340,8 @@ void mp_notify_player_died(kill_method_type kill_type, const string& killer_name
         _remove_avatar_from_env(*lvl.lvl_env, me.id);
         _wake_players(lvl.players_present, true, me.id);
     }
+    if (g_mp_had_multiplayer && !g_mp_chronicle_written)
+        _mp_write_party_chronicle(false, false);
     g_mp_cv.notify_all();
 }
 
@@ -3268,16 +3357,21 @@ void mp_record_morgue(const string& morgue_basename)
     if (!g_mp_initialized || tl_my_pid < 0 || tl_my_pid >= (int)g_players.size())
         return;
     g_players[tl_my_pid]->morgue_file = morgue_basename + ".txt";
+    if (g_mp_had_multiplayer && !g_mp_chronicle_written)
+        _mp_write_party_chronicle(false, false);
 }
 
-void mp_finalize_party_chronicle()
+static void _mp_write_party_chronicle(bool finalized, bool saved_paused)
 {
-    if (!g_mp_initialized || !g_mp_had_multiplayer || g_mp_chronicle_written)
+    if (!g_mp_initialized || !g_mp_had_multiplayer)
         return;
-    g_mp_chronicle_written = true;
+    if (g_mp_chronicle_written)
+        return;
+    if (finalized)
+        g_mp_chronicle_written = true;
 
-    const int64_t end_ts = (int64_t)time(nullptr);
-    const int64_t start_ts = g_mp_session_start ? g_mp_session_start : end_ts;
+    const int64_t now_ts = (int64_t)time(nullptr);
+    const int64_t start_ts = g_mp_session_start ? g_mp_session_start : now_ts;
     const string host_name = (!g_players.empty() && !g_players[0]->username.empty())
                              ? g_players[0]->username : "party";
 
@@ -3292,26 +3386,49 @@ void mp_finalize_party_chronicle()
 
     int escaped_cnt = 0;
     int died_cnt = 0;
+    int alive_cnt = 0;
     for (const auto& r : roster)
     {
         if (r.outcome == "escaped")
             ++escaped_cnt;
         else if (r.outcome == "died" || r.outcome == "quit")
             ++died_cnt;
+        else if (r.outcome == "alive" || r.outcome == "disconnected" || r.outcome == "survived")
+            ++alive_cnt;
     }
 
-    string outcome_summary;
-    if (escaped_cnt > 0 && died_cnt == 0)
-        outcome_summary = make_stringf("Full Party Victory (%d/%d escaped with the Orb!)",
-                                       escaped_cnt, (int)roster.size());
-    else if (escaped_cnt > 0)
-        outcome_summary = make_stringf("Partial Escape (%d/%d escaped with the Orb, %d fallen)",
-                                       escaped_cnt, (int)roster.size(), died_cnt);
+    string status_summary;
+    if (finalized)
+    {
+        if (escaped_cnt > 0 && died_cnt == 0)
+            status_summary = make_stringf("Full Party Victory (%d/%d escaped with the Orb!)",
+                                          escaped_cnt, (int)roster.size());
+        else if (escaped_cnt > 0)
+            status_summary = make_stringf("Partial Escape (%d/%d escaped with the Orb, %d fallen)",
+                                          escaped_cnt, (int)roster.size(), died_cnt);
+        else
+            status_summary = make_stringf("Party Defeated (0/%d escaped)", (int)roster.size());
+    }
     else
-        outcome_summary = make_stringf("Party Defeated (0/%d escaped)", (int)roster.size());
+    {
+        status_summary = saved_paused ? "Saved / In Progress (" : "In Progress (";
+        status_summary += make_stringf("%d alive", alive_cnt);
+        if (died_cnt > 0)
+            status_summary += make_stringf(", %d fallen", died_cnt);
+        if (escaped_cnt > 0)
+            status_summary += make_stringf(", %d escaped", escaped_cnt);
+        status_summary += ")";
+    }
 
-    // Place party chronicles in <morgue_parent>/parties/ (on prod: /data/rcs/parties/)
-    string mdir = morgue_directory();
+    // Place party chronicles in <host_morgue_parent>/parties/ (on prod: /data/rcs/parties/)
+    string mdir;
+    if (!g_players.empty() && g_players[0]->p_options
+        && !g_players[0]->p_options->morgue_dir.empty())
+    {
+        mdir = g_players[0]->p_options->morgue_dir;
+    }
+    else
+        mdir = morgue_directory();
     while (mdir.size() > 1 && mdir.back() == FILE_SEPARATOR)
         mdir.pop_back();
     string base_dir = !mdir.empty() ? get_parent_directory(mdir) : "";
@@ -3320,11 +3437,15 @@ void mp_finalize_party_chronicle()
     string parties_dir = catpath(base_dir, "parties");
     check_mkdir("Parties directory", &parties_dir, true);
 
-    const string safe_host = strip_filename_unsafe_chars(host_name);
-    const string chron_filename = make_stringf("party-%s-%s.txt",
-                                               _mp_format_utc_file_ts(end_ts).c_str(),
+    if (g_mp_chronicle_filename.empty())
+    {
+        const string safe_host = strip_filename_unsafe_chars(host_name);
+        g_mp_chronicle_filename = make_stringf("party-%s-%s.txt",
+                                               _mp_format_utc_file_ts(start_ts).c_str(),
                                                safe_host.c_str());
-    const string chron_path = catpath(parties_dir, chron_filename);
+    }
+    const string chron_path = catpath(parties_dir, g_mp_chronicle_filename);
+    const string tmp_path = chron_path + ".tmp";
 
     const int num_runes = (int)g_shared_runes.count();
 #ifdef QUICK_CRAWL
@@ -3335,18 +3456,19 @@ void mp_finalize_party_chronicle()
     const string mode_label = string("DCSS ") + Version::Long;
 #endif
 
-    // 1. Write human-readable party narrative (.txt)
-    if (FILE* f = fopen_u(chron_path.c_str(), "w"))
+    // 1. Atomically write human-readable party narrative (.txt)
+    if (FILE* f = fopen_u(tmp_path.c_str(), "w"))
     {
         fprintf(f, "======================================================================\n");
-        fprintf(f, "Multi-Crawl Party Chronicle\n");
+        fprintf(f, "Multi-Crawl Party Chronicle%s\n",
+                finalized ? "" : (saved_paused ? " [Saved]" : " [Live]"));
         fprintf(f, "======================================================================\n");
         fprintf(f, "Mode:     %s\n", mode_label.c_str());
         fprintf(f, "Seed:     %" PRIu64 "\n", crawl_state.seed);
         fprintf(f, "Host:     %s\n", host_name.c_str());
-        fprintf(f, "Outcome:  %s\n", outcome_summary.c_str());
+        fprintf(f, "%s %s\n", finalized ? "Outcome: " : "Status:  ", status_summary.c_str());
         fprintf(f, "Started:  %s\n", _mp_format_utc_iso(start_ts).c_str());
-        fprintf(f, "Ended:    %s\n", _mp_format_utc_iso(end_ts).c_str());
+        fprintf(f, "%s %s\n", finalized ? "Ended:   " : "Updated: ", _mp_format_utc_iso(now_ts).c_str());
         fprintf(f, "Runes:    %d   |   Orb: %s\n", num_runes, g_shared_orb ? "Yes" : "No");
         fprintf(f, "\nParty Roster (%zu character%s):\n",
                 roster.size(), roster.size() == 1 ? "" : "s");
@@ -3363,6 +3485,12 @@ void mp_finalize_party_chronicle()
                 fate = "Killed by teammate " + r.friendly_fire_by;
             else if (!r.killer.empty())
                 fate = "Killed by " + r.killer;
+            else if (r.outcome == "died")
+                fate = "Died";
+            else if (r.outcome == "alive")
+                fate = saved_paused ? "Alive (saved)" : "Alive";
+            else if (r.outcome == "disconnected")
+                fate = saved_paused ? "Alive (saved)" : "Alive (disconnected)";
             else
                 fate = r.outcome;
 
@@ -3389,9 +3517,15 @@ void mp_finalize_party_chronicle()
         }
         fprintf(f, "======================================================================\n");
         fclose(f);
+        if (rename(tmp_path.c_str(), chron_path.c_str()) != 0)
+            unlink(tmp_path.c_str());
+        g_mp_last_chronicle_write = now_ts;
     }
 
-    // 2. Append structured JSONL summary (party-log.jsonl) for future stats/leaderboards
+    if (!finalized)
+        return;
+
+    // 2. Append structured JSONL summary (party-log.jsonl) once upon finalization
     const string jsonl_path = catpath(parties_dir, "party-log.jsonl");
     if (FILE* jf = fopen_u(jsonl_path.c_str(), "a"))
     {
@@ -3400,15 +3534,15 @@ void mp_finalize_party_chronicle()
                     ",\"host\":\"%s\",\"outcome\":\"%s\",\"escaped\":%d,\"died\":%d"
                     ",\"total_chars\":%zu,\"runes\":%d,\"orb\":%s"
                     ",\"chronicle\":\"%s\",\"roster\":[",
-                start_ts, end_ts,
+                start_ts, now_ts,
                 _mp_json_escape(Version::Long).c_str(),
                 is_quick ? "true" : "false",
                 crawl_state.seed,
                 _mp_json_escape(host_name).c_str(),
-                _mp_json_escape(outcome_summary).c_str(),
+                _mp_json_escape(status_summary).c_str(),
                 escaped_cnt, died_cnt, roster.size(), num_runes,
                 g_shared_orb ? "true" : "false",
-                _mp_json_escape(chron_filename).c_str());
+                _mp_json_escape(g_mp_chronicle_filename).c_str());
         for (size_t i = 0; i < roster.size(); ++i)
         {
             const auto& r = roster[i];
@@ -3430,6 +3564,11 @@ void mp_finalize_party_chronicle()
         fprintf(jf, "]}\n");
         fclose(jf);
     }
+}
+
+void mp_finalize_party_chronicle()
+{
+    _mp_write_party_chronicle(true, false);
 }
 
 void mp_broadcast_message(const string& msg, int exclude_pid)

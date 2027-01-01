@@ -51,6 +51,7 @@ string mp_current_player_name();
 int mp_get_wakeup_fd();
 void mp_release_lock_for_io();
 void mp_reacquire_lock_after_io();
+bool mp_should_abort_io();
 void mp_drain_wakeup_and_redraw();
 void mp_check_pending_death();
 
