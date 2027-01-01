@@ -147,8 +147,10 @@ struct MPActiveLevel
     mp_globallos_ctx* globallos = nullptr;
     set<int> players_present;
     int view_owner_pid = -1;
-    // Fractional aut remainder for monsters seen by N >= 2 players (dt / N)
+    // Fractional aut remainder (scaled by 2520) and per-viewer active-actor
+    // tracking for monsters seen by N >= 2 players.
     map<mid_t, int> monster_aut_rem;
+    map<mid_t, map<int, set<int>>> monster_other_actors;
 
     ~MPActiveLevel()
     {
@@ -1017,9 +1019,15 @@ static void _wake_players(const set<int>& pids, bool request_redraw, int exclude
     g_mp_cv.notify_all();
 }
 
-static void _clear_player_monster_credits(MPActiveLevel& lvl, int /*pid*/)
+static void _clear_player_monster_credits(MPActiveLevel& lvl, int pid)
 {
     lvl.monster_aut_rem.clear();
+    for (auto& kv : lvl.monster_other_actors)
+    {
+        kv.second.erase(pid);
+        for (auto& pkv : kv.second)
+            pkv.second.erase(pid);
+    }
 }
 
 static string _guest_save_prefix(const string& username)
@@ -2809,6 +2817,7 @@ int mp_monster_allowed_aut(const monster& mon, int player_dt)
     if (all_active.size() <= 1)
     {
         lvl.monster_aut_rem.erase(mon.mid);
+        lvl.monster_other_actors.erase(mon.mid);
         return player_dt;
     }
 
@@ -2829,6 +2838,7 @@ int mp_monster_allowed_aut(const monster& mon, int player_dt)
     if (viewers.empty())
     {
         lvl.monster_aut_rem.erase(mon.mid);
+        lvl.monster_other_actors.erase(mon.mid);
         int nearest_pid = -1;
         int best_dist = INT_MAX;
         for (int pid : all_active)
@@ -2847,22 +2857,35 @@ int mp_monster_allowed_aut(const monster& mon, int player_dt)
     if (viewers.size() == 1)
     {
         lvl.monster_aut_rem.erase(mon.mid);
+        lvl.monster_other_actors.erase(mon.mid);
         return (viewers[0] == me.id) ? player_dt : 0;
     }
 
-    // Case C: Multiple players (N >= 2) see `mon` -> scaled 1/N energy per viewer!
-    // Each viewer's turn advances `mon` by dt / N auts (with exact remainder accumulation):
-    // - If all N players fight together, `mon` moves at 1x normal speed (N * dt/N = dt).
-    // - If one player is idle while another acts in sight, `mon` still advances at 1/N
-    //   speed instead of freezing forever, and stays locked onto its real foe.
+    // Case C: Multiple players see `mon` -> active-viewer 1/N scaling!
+    // Count distinct *other* viewers who have acted in sight of `mon` since
+    // `me`'s previous move in sight of `mon`:
+    // - If `me` is the only player acting (teammates idle), N = 1 (full 1x speed).
+    // - If N active players take turns in sight, each gives dt / N (1x per round).
     if (!i_can_see)
         return 0;
 
-    const int n = (int)viewers.size();
+    auto& by_player = lvl.monster_other_actors[mon.mid];
+    set<int>& others = by_player[me.id];
+    const int n = 1 + (int)others.size();
+    others.clear();
+    for (int opid : viewers)
+    {
+        if (opid != me.id)
+            by_player[opid].insert(me.id);
+    }
+
+    // Fixed-point remainder in units of 1/2520 aut (LCM of 1..10) so exact
+    // fractional auts are preserved even when `n` changes turn-to-turn.
+    static constexpr int MP_AUT_SCALE = 2520;
     int& rem = lvl.monster_aut_rem[mon.mid];
-    rem += player_dt;
-    const int allowed = rem / n;
-    rem %= n;
+    rem += (player_dt * MP_AUT_SCALE) / n;
+    const int allowed = rem / MP_AUT_SCALE;
+    rem %= MP_AUT_SCALE;
     return allowed;
 }
 
@@ -3502,6 +3525,11 @@ void mp_on_monster_removed(monster& mons)
     if (!g_mp_initialized)
         return;
     const mid_t mid = mons.mid;
+    for (auto& kv : g_levels)
+    {
+        kv.second->monster_aut_rem.erase(mid);
+        kv.second->monster_other_actors.erase(mid);
+    }
     mp_clear_constricted_by(mid);
     mp_clear_constricting_target(mid);
 
