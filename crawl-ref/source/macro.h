@@ -118,6 +118,14 @@ keyseq parse_keyseq(string s);
 int read_key_code(string s);
 
 command_type  key_to_command(int key, KeymapContext context);
+
+#ifdef MULTIPLAYER
+struct mp_macro_ctx;
+mp_macro_ctx* mp_create_macro_ctx();
+void mp_destroy_macro_ctx(mp_macro_ctx* ctx);
+void mp_set_macro_ctx(mp_macro_ctx* ctx);
+mp_macro_ctx* mp_get_macro_ctx();
+#endif
 int           command_to_key(command_type cmd);
 vector<int> command_to_keys(command_type cmd);
 

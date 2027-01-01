@@ -191,6 +191,7 @@ struct MPPlayer
     vector<apostle_data>* p_apostles = nullptr;
     vector<xom_guardian_data>* p_xom_guardians = nullptr;
     mp_message_ctx* p_msg = nullptr;
+    mp_macro_ctx* p_macro = nullptr;
     unique_ptr<TilesFramework> p_tiles;
     dolls_data player_doll_base;
     dolls_data equipped_doll;
@@ -567,6 +568,7 @@ static void _mp_switch_to(int target_pid)
     real_apostles = cur.p_apostles;
     real_xom_guardians = cur.p_xom_guardians;
     mp_set_message_ctx(cur.p_msg);
+    mp_set_macro_ctx(cur.p_macro);
 
     tiles.swap_with(*cur.p_tiles);
     player_doll = cur.player_doll_base;
@@ -817,20 +819,37 @@ static void _guest_thread_main(int pid)
     clua.init_libraries();
     {
         // Load Lua builtins (clua/autofight.lua, automagic.lua, stash.lua,
-        // delays.lua, kills.lua), default options, and the guest's own rcfile.
+        // delays.lua, kills.lua), default options, and the guest's own rcfile
+        // and macro file (never falling back to or overwriting the host's!).
         string guest_rc;
         if (!SysEnv.crawl_rc.empty())
         {
             const string dir = get_parent_directory(SysEnv.crawl_rc);
             guest_rc = catpath(dir, me.username + ".rc");
         }
+        string guest_macro_dir;
+        if (!SysEnv.macro_dir.empty())
+        {
+            const string mdir = get_parent_directory(SysEnv.macro_dir);
+            guest_macro_dir = catpath(mdir, me.username + ".macro");
+        }
+        else if (!SysEnv.crawl_rc.empty())
+        {
+            const string dir = get_parent_directory(SysEnv.crawl_rc);
+            guest_macro_dir = catpath(dir, me.username + ".macro");
+        }
         unwind_var<string> rc_guard(SysEnv.crawl_rc,
                                     (!guest_rc.empty() && file_exists(guest_rc))
-                                        ? guest_rc : SysEnv.crawl_rc);
+                                        ? guest_rc : "");
+        unwind_var<string> macro_guard(SysEnv.macro_dir, guest_macro_dir);
+        init_keybindings();
         read_init_file(true);
         Options.fixup_options();
+        if (!guest_macro_dir.empty())
+            Options.macro_dir = guest_macro_dir;
         Options.game.name = me.username;
         Options.no_save = true;
+        macro_init();
     }
     crawl_view.init_geometry();
     tiles.resize();
@@ -1195,6 +1214,7 @@ void mp_init_host()
     host->p_apostles = real_apostles;
     host->p_xom_guardians = real_xom_guardians;
     host->p_msg = mp_get_message_ctx();
+    host->p_macro = mp_get_macro_ctx();
     host->p_tiles = make_unique<TilesFramework>(); // holds inactive slot when switched away
     host->scratch_env = make_unique<crawl_environment>();
     host->scratch_env->level_map_ids.init(INVALID_MAP_INDEX);
@@ -1707,6 +1727,7 @@ void mp_handle_join_request(const string& username, const string& guest_sock_pat
     guest->p_apostles = new vector<apostle_data>();
     guest->p_xom_guardians = new vector<xom_guardian_data>();
     guest->p_msg = mp_create_message_ctx();
+    guest->p_macro = mp_create_macro_ctx();
     guest->p_tiles = make_unique<TilesFramework>();
     guest->scratch_env = make_unique<crawl_environment>();
     guest->scratch_env->level_map_ids.init(INVALID_MAP_INDEX);

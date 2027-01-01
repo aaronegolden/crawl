@@ -58,37 +58,63 @@
 
 typedef deque<int> keybuf;
 typedef map<keyseq,keyseq> macromap;
+typedef map<int, int> key_to_cmd_map;
+typedef map<int, int> cmd_to_key_map;
 
-static macromap Keymaps[KMC_CONTEXT_COUNT];
-static macromap Macros;
-
-// does this need to have all maps for real?
-static macromap *all_maps[] =
-{
-    &Keymaps[KMC_DEFAULT],
-    &Keymaps[KMC_LEVELMAP],
-    &Keymaps[KMC_TARGETING],
-    &Keymaps[KMC_CONFIRM],
-
-    &Macros,
-};
+#define USERFUNCBASE -10000
 
 #ifdef MULTIPLAYER
+struct mp_macro_ctx
+{
+    macromap Keymaps[KMC_CONTEXT_COUNT];
+    macromap Macros;
+    vector<string> userfunctions;
+    key_to_cmd_map _keys_to_cmds[KMC_CONTEXT_COUNT];
+    cmd_to_key_map _cmds_to_keys[KMC_CONTEXT_COUNT];
+};
+
+static mp_macro_ctx g_default_macro_ctx;
+static mp_macro_ctx* g_cur_macro_ctx = &g_default_macro_ctx;
+
+mp_macro_ctx* mp_create_macro_ctx()
+{
+    return new mp_macro_ctx();
+}
+
+void mp_destroy_macro_ctx(mp_macro_ctx* ctx)
+{
+    if (ctx && ctx != &g_default_macro_ctx)
+        delete ctx;
+}
+
+void mp_set_macro_ctx(mp_macro_ctx* ctx)
+{
+    g_cur_macro_ctx = ctx ? ctx : &g_default_macro_ctx;
+}
+
+mp_macro_ctx* mp_get_macro_ctx()
+{
+    return g_cur_macro_ctx;
+}
+
+#define Keymaps (g_cur_macro_ctx->Keymaps)
+#define Macros (g_cur_macro_ctx->Macros)
+#define userfunctions (g_cur_macro_ctx->userfunctions)
+#define _keys_to_cmds (g_cur_macro_ctx->_keys_to_cmds)
+#define _cmds_to_keys (g_cur_macro_ctx->_cmds_to_keys)
+
 static thread_local keybuf Buffer;
 static thread_local keybuf SendKeysBuffer;
-
-#define USERFUNCBASE -10000
-static vector<string> userfunctions;
-
 static thread_local vector<key_recorder*> recorders;
 #else
+static macromap Keymaps[KMC_CONTEXT_COUNT];
+static macromap Macros;
 static keybuf Buffer;
 static keybuf SendKeysBuffer;
-
-#define USERFUNCBASE -10000
 static vector<string> userfunctions;
-
 static vector<key_recorder*> recorders;
+static key_to_cmd_map _keys_to_cmds[KMC_CONTEXT_COUNT];
+static cmd_to_key_map _cmds_to_keys[KMC_CONTEXT_COUNT];
 #endif
 
 typedef map<string, int> name_to_cmd_map;
@@ -118,12 +144,6 @@ static default_binding _default_binding_list[] =
 {
 #include "cmd-keys.h"
 };
-
-typedef map<int, int> key_to_cmd_map;
-typedef map<int, int> cmd_to_key_map;
-
-static key_to_cmd_map _keys_to_cmds[KMC_CONTEXT_COUNT];
-static cmd_to_key_map _cmds_to_keys[KMC_CONTEXT_COUNT];
 
 static inline int userfunc_index(int key)
 {
@@ -172,7 +192,15 @@ static bool userfunc_referenced(int index, const macromap &mm)
 
 static bool userfunc_referenced(int index)
 {
-    for (auto m : all_maps)
+    macromap *maps[] =
+    {
+        &Keymaps[KMC_DEFAULT],
+        &Keymaps[KMC_LEVELMAP],
+        &Keymaps[KMC_TARGETING],
+        &Keymaps[KMC_CONFIRM],
+        &Macros,
+    };
+    for (auto m : maps)
         if (userfunc_referenced(index, *m))
             return true;
 
@@ -2136,20 +2164,23 @@ void init_keybindings()
 {
     int i;
 
-    for (i = 0; _command_name_list[i].cmd != CMD_NO_CMD
-                && _command_name_list[i].name != nullptr; i++)
+    if (_names_to_cmds.empty())
     {
-        command_name &data = _command_name_list[i];
+        for (i = 0; _command_name_list[i].cmd != CMD_NO_CMD
+                    && _command_name_list[i].name != nullptr; i++)
+        {
+            command_name &data = _command_name_list[i];
 
-        ASSERT(VALID_BIND_COMMAND(data.cmd));
-        ASSERT(!_names_to_cmds.count(data.name));
-        ASSERT(_cmds_to_names.find(data.cmd)  == _cmds_to_names.end());
+            ASSERT(VALID_BIND_COMMAND(data.cmd));
+            ASSERT(!_names_to_cmds.count(data.name));
+            ASSERT(_cmds_to_names.find(data.cmd)  == _cmds_to_names.end());
 
-        _names_to_cmds[data.name] = data.cmd;
-        _cmds_to_names[data.cmd]  = data.name;
+            _names_to_cmds[data.name] = data.cmd;
+            _cmds_to_names[data.cmd]  = data.name;
+        }
+
+        ASSERT(i >= 130);
     }
-
-    ASSERT(i >= 130);
 
     for (i = 0; _default_binding_list[i].cmd != CMD_NO_CMD
                 && _default_binding_list[i].key != '\0'; i++)
