@@ -391,7 +391,11 @@ void check_item_knowledge(bool unknown_items)
             if (i == OBJ_JEWELLERY && j >= NUM_RINGS && j < AMU_FIRST_AMULET)
                 continue;
 
+#ifdef QUICK_CRAWL
+            const bool known = item_type_known(i, j);
+#else
             const bool known = you.type_ids[i][j];
+#endif
 
             // Don't show items the player knows can't generate.
             // (unless they *have* generated, ha...)

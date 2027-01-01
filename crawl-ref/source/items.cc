@@ -964,7 +964,10 @@ void item_check()
 bool item_def::is_identified() const
 {
 #ifdef QUICK_CRAWL
-    // No ID game in Quick Crawl!
+    // No ID game in Quick Crawl, except placeholder sentinel items
+    // (e.g. sub_type == get_max_subtype(base_type) in check_item_knowledge()).
+    if (item_type_has_ids(base_type))
+        return item_type_known(base_type, sub_type);
     return true;
 #else
     if (flags & ISFLAG_IDENTIFIED)
