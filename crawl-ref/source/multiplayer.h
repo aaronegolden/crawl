@@ -120,6 +120,9 @@ bool mp_monster_should_goldify(const monster& mons);
 
 // Death & victory
 void mp_notify_player_died(kill_method_type kill_type, const string& killer_name);
+void mp_record_note(const string& place, int turn, const string& text);
+void mp_record_morgue(const string& morgue_basename);
+void mp_finalize_party_chronicle();
 void mp_broadcast_message(const string& msg, int exclude_pid = -1);
 void mp_broadcast_visible_message(const coord_def& where, const string& msg,
                                   msg_channel_type channel = MSGCH_PLAIN,
