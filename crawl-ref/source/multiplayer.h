@@ -32,6 +32,7 @@
 class actor;
 struct dolls_data;
 class monster;
+class player;
 
 // Host / process lifecycle
 void mp_init_host();
@@ -107,6 +108,12 @@ int mp_monster_allowed_aut(const monster& mon, int player_dt);
 bool mp_monster_can_act(const monster& mon);
 void mp_after_monster_moved(monster& mon);
 void mp_world_reacts();
+vector<player*> mp_other_living_players_on_current_level();
+bool mp_has_entered_portal(const level_id& lid, const coord_def& pos);
+bool mp_record_portal_entry_and_should_close(const level_id& lid, const coord_def& pos,
+                                             branch_type dest_br);
+bool mp_has_open_portal_to_branch(branch_type br);
+int mp_scale_level_turn_ticks(int ticks);
 
 // Shared co-op progression
 void mp_share_exp(int experience, xp_tracking_type xp_tracking);

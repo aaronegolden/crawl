@@ -578,6 +578,9 @@ function ($, comm, client, enums, map_knowledge, messages, options, util) {
 
         update_stats_pane();
 
+        if ("mp_teammates" in data)
+            $(document).trigger("mp_teammates_updated");
+
         if ("hp" in data || "hp_max" in data ||
             "mp" in data || "mp_max" in data)
         {

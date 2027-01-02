@@ -22,8 +22,27 @@ function ($, map_knowledge, dungeon_renderer, view_data,
     function update_overlay()
     {
         // Update the minimap overlay
+        if (!overlay_ctx || !overlay) return;
         var view = dungeon_renderer.view;
         overlay_ctx.clearRect(0, 0, overlay.width, overlay.height);
+        if (player.mp_teammates && player.mp_teammates.length)
+        {
+            for (var i = 0; i < player.mp_teammates.length; ++i)
+            {
+                var m = player.mp_teammates[i];
+                if (!m.same_level || m.x === undefined || m.y === undefined || m.hp <= 0)
+                    continue;
+                var mx = display_x + (m.x - cell_x) * cell_w;
+                var my = display_y + (m.y - cell_y) * cell_h;
+                var pad = (cell_w <= 3) ? 1 : 0;
+                overlay_ctx.fillStyle = "#000000";
+                overlay_ctx.fillRect(mx - pad - 1, my - pad - 1,
+                                     cell_w + 2 * pad + 2, cell_h + 2 * pad + 2);
+                overlay_ctx.fillStyle = "#00ffff";
+                overlay_ctx.fillRect(mx - pad, my - pad,
+                                     cell_w + 2 * pad, cell_h + 2 * pad);
+            }
+        }
         overlay_ctx.strokeStyle =
             vcolour_to_css_colour(options.get("tile_window_col"));
         overlay_ctx.strokeRect(display_x + (view.x - cell_x) * cell_w + 0.5,
@@ -233,6 +252,12 @@ function ($, map_knowledge, dungeon_renderer, view_data,
             .mousemove(minimap_farview)
             .mouseup(stop_minimap_farview)
     });
+
+    $(document).off("mp_teammates_updated.minimap")
+        .on("mp_teammates_updated.minimap", function () {
+            if (enabled)
+                update_overlay();
+        });
 
     return {
         init_options: init_options,

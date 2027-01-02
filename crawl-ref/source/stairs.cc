@@ -312,7 +312,23 @@ void leaving_level_now(dungeon_feature_type stair_used, level_id destination)
     //      internally, to actually be taking the stairs the player is standing
     //      on or it will also consume portal entrances.
     if (stair_used == env.grid(you.pos()))
+    {
+#ifdef MULTIPLAYER
+        if (feat_is_portal_entrance(stair_used) && mp_is_active_multiplayer())
+        {
+            if (mp_record_portal_entry_and_should_close(level_id::current(),
+                                                        you.pos(),
+                                                        destination.branch))
+            {
+                dungeon_events.fire_position_event(DET_PLAYER_CLIMBS, you.pos());
+            }
+        }
+        else
+            dungeon_events.fire_position_event(DET_PLAYER_CLIMBS, you.pos());
+#else
         dungeon_events.fire_position_event(DET_PLAYER_CLIMBS, you.pos());
+#endif
+    }
 #ifdef MULTIPLAYER
     if (!mp_is_level_shared(level_id::current()))
         dungeon_events.fire_event(DET_LEAVING_LEVEL);
@@ -661,6 +677,14 @@ static level_id _travel_destination(const dungeon_feature_type how,
     // a shaft or being forced).
     if (!shaft && !forced && !_check_stairs(how, going_up))
         return dest;
+#ifdef MULTIPLAYER
+    if (!shaft && !forced && feat_is_portal_entrance(how)
+        && mp_has_entered_portal(level_id::current(), you.pos()))
+    {
+        mpr("You have already entered this portal.");
+        return dest;
+    }
+#endif
 
     // Up and down both work for some portals.
     // Canonicalize the direction: hell exits into the vestibule are considered
@@ -914,7 +938,18 @@ void floor_transition(dungeon_feature_type how,
     }
 
     if (how == DNGN_ENTER_ZIGGURAT)
+    {
+#ifdef MULTIPLAYER
+        if (!mp_is_active_multiplayer()
+            || mp_record_portal_entry_and_should_close(old_level, you.pos(),
+                                                       whither.branch))
+        {
+            dungeon_terrain_changed(you.pos(), DNGN_STONE_ARCH);
+        }
+#else
         dungeon_terrain_changed(you.pos(), DNGN_STONE_ARCH);
+#endif
+    }
 
     if (how == DNGN_ENTER_PANDEMONIUM
         || how == DNGN_ENTER_ABYSS

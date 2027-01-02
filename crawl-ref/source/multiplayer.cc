@@ -35,6 +35,7 @@
 #include "clua.h"
 #include "coordit.h"
 #include "delay.h"
+#include "describe.h"
 #include "dgn-event.h"
 #include "dgn-overview.h"
 #include "dungeon.h"
@@ -153,6 +154,7 @@ struct MPActiveLevel
     // tracking for monsters seen by N >= 2 players.
     map<mid_t, int> monster_aut_rem;
     map<mid_t, map<int, set<int>>> monster_other_actors;
+    int level_turn_rem = 0;
 
     ~MPActiveLevel()
     {
@@ -911,6 +913,7 @@ static void _mp_switch_to(int target_pid)
     }
 
     g_active_pid = target_pid;
+    invalidate_agrid(true);
 }
 
 class MPContextGuard
@@ -1051,9 +1054,45 @@ static string _guest_save_prefix(const string& username)
     return "mp_g_" + lowercase_string(username) + "_";
 }
 
+static void _mp_repair_broken_scrolls_in_inv()
+{
+    for (item_def& item : you.inv)
+    {
+        if (!item.defined() || item.base_type != OBJ_SCROLLS)
+            continue;
+        if (item.sub_type >= 0 && item.sub_type < NUM_SCROLLS
+            && (item.subtype_rnd >> 16) != OBJ_SCROLLS)
+        {
+            item.subtype_rnd = you.item_description[IDESC_SCROLLS][item.sub_type];
+        }
+    }
+}
+
+static void _mp_repair_broken_scrolls_on_level()
+{
+    for (item_def& item : env.item)
+    {
+        if (!item.defined() || item.base_type != OBJ_SCROLLS)
+            continue;
+        if (item.sub_type >= 0 && item.sub_type < NUM_SCROLLS
+            && (item.subtype_rnd >> 16) != OBJ_SCROLLS)
+        {
+            item.subtype_rnd = you.item_description[IDESC_SCROLLS][item.sub_type];
+        }
+    }
+}
+
 static void _sync_shared_state_to_new_player()
 {
     unwind_bool guard(g_in_share_sync, true);
+    // Share host's randomized unidentified item appearances (scroll labels,
+    // potion colors, wands, rings, staves) and orb guardian with all guests!
+    if (!g_players.empty() && g_players[0]->p_you && g_players[0]->p_you != &you)
+    {
+        you.item_description = g_players[0]->p_you->item_description;
+        you.zot_orb_monster = g_players[0]->p_you->zot_orb_monster;
+        _mp_repair_broken_scrolls_in_inv();
+    }
     if (g_shared_gold > 0)
         you.gold = g_shared_gold;
     for (int r = 0; r < NUM_RUNE_TYPES; ++r)
@@ -1266,7 +1305,18 @@ static void _guest_thread_main(int pid, uint64_t my_gen)
     fill_doll_equipment(me.equipped_doll);
     me.has_equipped_doll = true;
     shopping_list.refresh();
+    // Collect guest's own starting spells BEFORE merging host's shared library
+    // so starting spells are shared symmetrically in both directions!
+    vector<spell_type> guest_start_spells;
+    if (!restored_guest && !you.has_mutation(MUT_INNATE_CASTER))
+    {
+        for (int s = 0; s < NUM_SPELLS; ++s)
+            if (you.spell_library[s])
+                guest_start_spells.push_back(static_cast<spell_type>(s));
+    }
     _sync_shared_state_to_new_player();
+    if (!guest_start_spells.empty())
+        mp_share_spells(guest_start_spells);
 
     // Spawn or restore guest onto spawn_lvl
     me.character_ready = (you.hp > 0);
@@ -2398,6 +2448,7 @@ void mp_after_load_level(const level_id& new_level, dungeon_feature_type stair_t
         return;
 
     MPActiveLevel& lvl = *it->second;
+    _mp_repair_broken_scrolls_on_level();
     // Sync avatars of all OTHER players on this level into env
     for (int pid : lvl.players_present)
     {
@@ -3032,6 +3083,139 @@ void mp_world_reacts()
     }
 
     mp_flush_deferred_more();
+}
+
+vector<player*> mp_other_living_players_on_current_level()
+{
+    vector<player*> res;
+    if (!g_mp_initialized || g_active_pid < 0 || g_active_pid >= (int)g_players.size())
+        return res;
+    const MPPlayer& cur = *g_players[g_active_pid];
+    if (!cur.in_dungeon || cur.in_excursion)
+        return res;
+    auto lit = g_levels.find(cur.current_level);
+    if (lit == g_levels.end())
+        return res;
+    for (int pid : lit->second->players_present)
+    {
+        if (pid == g_active_pid)
+            continue;
+        const MPPlayer& p = *g_players[pid];
+        if (p.in_dungeon && p.alive && !p.escaped && !p.pending_death
+            && p.p_you && p.p_you->hp > 0 && in_bounds(p.p_you->pos()))
+        {
+            res.push_back(p.p_you);
+        }
+    }
+    return res;
+}
+
+static string _mp_portal_key(const level_id& lid, const coord_def& pos)
+{
+    return make_stringf("%s@%d,%d", lid.describe().c_str(), pos.x, pos.y);
+}
+
+static bool _mp_player_entered_portal(const player& pl, const string& key)
+{
+    if (!pl.props.exists("mp_entered_portals"))
+        return false;
+    return pl.props["mp_entered_portals"].get_table().exists(key);
+}
+
+bool mp_has_entered_portal(const level_id& lid, const coord_def& pos)
+{
+    if (!g_mp_initialized || !mp_is_active_multiplayer())
+        return false;
+    return _mp_player_entered_portal(you, _mp_portal_key(lid, pos));
+}
+
+// Track open multi-player portals -> destination branch so _leave_level() does
+// not delete a portal vault before remaining teammates have had a chance to enter.
+static map<string, branch_type> g_mp_open_portals;
+
+bool mp_record_portal_entry_and_should_close(const level_id& lid, const coord_def& pos,
+                                             branch_type dest_br)
+{
+    if (!g_mp_initialized || !mp_is_active_multiplayer())
+        return true;
+
+    const string key = _mp_portal_key(lid, pos);
+    you.props["mp_entered_portals"].get_table()[key] = true;
+
+    // Check if any OTHER living character in the party has not yet entered this portal
+    bool others_remaining = false;
+    for (const auto& p : g_players)
+    {
+        if (p->id == tl_my_pid)
+            continue;
+        if (!p->character_ready || !p->alive || p->escaped || p->pending_death
+            || !p->p_you || p->p_you->hp <= 0)
+        {
+            continue;
+        }
+        if (!_mp_player_entered_portal(*p->p_you, key))
+        {
+            others_remaining = true;
+            break;
+        }
+    }
+
+    if (others_remaining)
+    {
+        if (dest_br < NUM_BRANCHES)
+            g_mp_open_portals[key] = dest_br;
+        mp_broadcast_message(
+            make_stringf("<lightcyan>%s entered a portal on %s — it remains open for teammates!</lightcyan>",
+                         mp_current_player_name().c_str(),
+                         lid.describe().c_str()),
+            tl_my_pid);
+        return false;
+    }
+
+    g_mp_open_portals.erase(key);
+    return true;
+}
+
+bool mp_has_open_portal_to_branch(branch_type br)
+{
+    if (!g_mp_initialized || !mp_is_active_multiplayer() || br >= NUM_BRANCHES)
+        return false;
+    for (const auto& kv : g_mp_open_portals)
+    {
+        if (kv.second != br)
+            continue;
+        for (const auto& p : g_players)
+        {
+            if (!p->character_ready || !p->alive || p->escaped || p->pending_death
+                || !p->p_you || p->p_you->hp <= 0)
+            {
+                continue;
+            }
+            if (!_mp_player_entered_portal(*p->p_you, kv.first))
+                return true;
+        }
+    }
+    return false;
+}
+
+int mp_scale_level_turn_ticks(int ticks)
+{
+    if (!g_mp_initialized || ticks <= 0)
+        return ticks;
+    const MPPlayer& me = *g_players[tl_my_pid];
+    if (!me.in_dungeon || me.in_excursion)
+        return ticks;
+    auto lit = g_levels.find(me.current_level);
+    if (lit == g_levels.end())
+        return ticks;
+    MPActiveLevel& lvl = *lit->second;
+    const int n = (int)_active_players_on_level(lvl).size();
+    if (n <= 1)
+        return ticks;
+    const int num = ticks + lvl.level_turn_rem;
+    const int scaled = num / n;
+    lvl.level_turn_rem = num % n;
+    return scaled;
 }
 
 // =========================================================================
