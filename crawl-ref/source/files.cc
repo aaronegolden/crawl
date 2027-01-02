@@ -1399,7 +1399,15 @@ static bool _leave_level(dungeon_feature_type stair_taken,
     {
         *return_pos = you.level_stack.back().pos;
         you.level_stack.pop_back();
+#ifdef MULTIPLAYER
+        if (!mp_is_level_shared(old_level)
+            && !mp_has_open_portal_to_branch(old_level.branch))
+        {
+            env.level_state |= LSTATE_DELETED;
+        }
+#else
         env.level_state |= LSTATE_DELETED;
+#endif
         popped = true;
     }
     else if (stair_taken == DNGN_TRANSIT_PANDEMONIUM
@@ -1408,7 +1416,12 @@ static bool _leave_level(dungeon_feature_type stair_taken,
              && old_level.branch == BRANCH_ZIGGURAT
              || old_level.branch == BRANCH_ABYSS)
     {
+#ifdef MULTIPLAYER
+        if (!mp_is_level_shared(old_level))
+            env.level_state |= LSTATE_DELETED;
+#else
         env.level_state |= LSTATE_DELETED;
+#endif
     }
 
     if (is_level_on_stack(level_id::current())

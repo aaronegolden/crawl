@@ -1550,6 +1550,8 @@ void TilesFramework::_send_player(bool force_full)
 
 #ifdef MULTIPLAYER
     {
+        if (m_origin.equals(-1, -1) && in_bounds(you.pos()))
+            m_origin = you.pos();
         vector<MPTeammateInfo> mates = mp_get_teammates();
         string sig;
         for (const auto& m : mates)
@@ -2218,8 +2220,22 @@ void TilesFramework::_send_map(bool spectator_only)
         {
             coord_def gc(x, y);
 
+#ifdef MULTIPLAYER
+            const map_cell& prev_mc = (*m_current_map_knowledge)(gc);
+            const map_cell& cur_mc = env.map_knowledge(gc);
+            const bool mp_map_changed = !force_full
+                && (prev_mc.feat() != cur_mc.feat()
+                    || prev_mc.mapped() != cur_mc.mapped()
+                    || prev_mc.seen() != cur_mc.seen()
+                    || static_cast<bool>(prev_mc.item()) != static_cast<bool>(cur_mc.item()));
+            if (!is_dirty(gc) && !force_full && !mp_map_changed)
+                continue;
+            if (mp_map_changed)
+                mark_for_redraw(gc);
+#else
             if (!is_dirty(gc) && !force_full)
                 continue;
+#endif
 
             if (cell_needs_redraw(gc))
             {

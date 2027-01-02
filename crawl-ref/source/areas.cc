@@ -23,6 +23,9 @@
 #include "message.h"
 #include "mon-abil.h"
 #include "mon-behv.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "mutation.h"
 #include "religion.h"
 #include "stepdown.h"
@@ -159,6 +162,19 @@ static void _update_agrid()
 
     if (you.duration[DUR_DISJUNCTION])
         _apply_area(you.pos(), 4, area_type::disjunction);
+
+#ifdef MULTIPLAYER
+    for (player* mate : mp_other_living_players_on_current_level())
+    {
+        _actor_areas(mate);
+        if (mate->has_mutation(MUT_SILENCE_AURA))
+            _apply_area(mate->pos(), 1, area_type::silence, LOS_DEFAULT, true);
+        if (mate->duration[DUR_QUAD_DAMAGE])
+            _apply_area(mate->pos(), 2, area_type::quad);
+        if (mate->duration[DUR_DISJUNCTION])
+            _apply_area(mate->pos(), 4, area_type::disjunction);
+    }
+#endif
 
     _agrid_valid = true;
 }

@@ -1099,7 +1099,12 @@ void pickup_menu(int item_link)
                     // pile, we consider the rest to have been
                     // "dropped."
                     if (!take_all && env.item[j].defined())
+                    {
                         env.item[j].flags |= ISFLAG_DROPPED;
+#ifdef MULTIPLAYER
+                        env.item[j].props["mp_dropped_by"] = mp_current_player_name();
+#endif
+                    }
                 }
             }
         }
@@ -1416,6 +1421,9 @@ bool pickup_single_item(int link, int qty)
             // Mark rest item as not eligible for autopickup.
             item->flags |= ISFLAG_DROPPED;
             item->flags &= ~ISFLAG_THROWN;
+#ifdef MULTIPLAYER
+            item->props["mp_dropped_by"] = mp_current_player_name();
+#endif
         }
     }
 
@@ -2556,6 +2564,9 @@ void mark_items_non_pickup_at(const coord_def &pos)
     {
         env.item[item].flags |= ISFLAG_DROPPED;
         env.item[item].flags &= ~ISFLAG_THROWN;
+#ifdef MULTIPLAYER
+        env.item[item].props["mp_dropped_by"] = mp_current_player_name();
+#endif
         // remove any force-pickup autoinscription, otherwise the full
         // inventory pickup check gets stuck in a loop
         env.item[item].inscription = replace_all(
@@ -2567,6 +2578,9 @@ void mark_items_non_pickup_at(const coord_def &pos)
 void clear_item_pickup_flags(item_def &item)
 {
     item.flags &= ~(ISFLAG_THROWN | ISFLAG_DROPPED | ISFLAG_NO_PICKUP);
+#ifdef MULTIPLAYER
+    item.props.erase("mp_dropped_by");
+#endif
 }
 
 // Moves env.item[obj] to p... will modify the value of obj to
@@ -2734,6 +2748,9 @@ int copy_item_to_grid(const item_def &item, const coord_def& p,
 
                     si->flags |= ISFLAG_DROPPED;
                     si->flags &= ~ISFLAG_THROWN;
+#ifdef MULTIPLAYER
+                    si->props["mp_dropped_by"] = mp_current_player_name();
+#endif
                 }
                 return si->index();
             }
@@ -2759,6 +2776,9 @@ int copy_item_to_grid(const item_def &item, const coord_def& p,
         new_item.slot   = item.slot;
         new_item.flags |= ISFLAG_DROPPED;
         new_item.flags &= ~ISFLAG_THROWN;
+#ifdef MULTIPLAYER
+        new_item.props["mp_dropped_by"] = mp_current_player_name();
+#endif
         origin_set_unknown(new_item);
     }
 
@@ -3247,7 +3267,18 @@ bool item_needs_autopickup(const item_def &item, bool ignore_force)
         return true;
 
     if (item.flags & ISFLAG_DROPPED)
+    {
+#ifdef MULTIPLAYER
+        if (!mp_is_active_multiplayer()
+            || !item.props.exists("mp_dropped_by")
+            || item.props["mp_dropped_by"].get_string() == you.your_name)
+        {
+            return false;
+        }
+#else
         return false;
+#endif
+    }
 
     return _is_option_autopickup(item, ignore_force);
 }

@@ -40,6 +40,9 @@
 #include "mon-pathfind.h"
 #include "mon-place.h"
 #include "mon-project.h"
+#ifdef MULTIPLAYER
+#include "multiplayer.h"
+#endif
 #include "mutation.h"
 #include "notes.h"
 #include "player.h"
@@ -1081,7 +1084,13 @@ void run_environment_effects()
     if (!you.time_taken)
         return;
 
+#ifdef MULTIPLAYER
+    const int dgn_ticks = mp_scale_level_turn_ticks(you.time_taken);
+    if (dgn_ticks > 0)
+        dungeon_events.fire_event(dgn_event(DET_TURN_ELAPSED, coord_def(), dgn_ticks));
+#else
     dungeon_events.fire_event(DET_TURN_ELAPSED);
+#endif
 
     // Each square in sfx_seeds has this chance of doing something special
     // per turn.
