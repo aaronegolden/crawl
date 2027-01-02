@@ -364,6 +364,14 @@ function (exports, $, key_conversion, chat, comm) {
                     e.preventDefault();
                     location.hash = "#lobby";
                 }
+                else if (e.which == 9) // Tab: cycle spectated party member
+                {
+                    if ($("#spectate_pov_bar").is(":visible"))
+                    {
+                        e.preventDefault();
+                        send_message("spectate_switch");
+                    }
+                }
                 else if (e.which == 123) // F12
                 {
                     e.preventDefault();
@@ -1086,6 +1094,7 @@ function (exports, $, key_conversion, chat, comm) {
         $("#game").html('<div id="crt" style="display: none;"></div>');
 
         chat.clear();
+        $("#spectate_pov_bar").hide().empty();
         key_conversion.reset_keycodes();
 
         watching = false;
@@ -1390,6 +1399,35 @@ function (exports, $, key_conversion, chat, comm) {
         watching_username = data.username;
         playing = false;
     }
+
+    function handle_spectate_party(data)
+    {
+        var bar = $("#spectate_pov_bar");
+        if (!watching || !data.members || data.members.length < 2)
+        {
+            bar.hide().empty();
+            return;
+        }
+        bar.empty();
+        bar.append($("<span>").addClass("pov_label").text("POV:"));
+        $.each(data.members, function (_, m) {
+            var label = m.name + (m.idle ? " (idle)" : "");
+            var btn = $("<button type='button'>")
+                .addClass("pov_btn")
+                .toggleClass("active", m.name === data.current)
+                .toggleClass("idle", !!m.idle && m.name !== data.current)
+                .text(label)
+                .click(function (ev) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    $(this).blur();
+                    send_message("spectate_switch", { username: m.name });
+                });
+            bar.append(btn);
+        });
+        bar.append($("<span>").addClass("pov_hint").text("[Tab]"));
+        bar.css("display", "flex");
+    }
     exports.is_watching = function ()
     {
         return watching;
@@ -1628,6 +1666,7 @@ function (exports, $, key_conversion, chat, comm) {
         "admin_pw_reset_done": admin_pw_reset_done,
 
         "watching_started": watching_started,
+        "spectate_party": handle_spectate_party,
 
         "rcfile_contents": rcfile_contents,
 

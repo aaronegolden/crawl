@@ -283,6 +283,55 @@ body {
     font-weight: inherit;
 }
 
+#spectate_pov_bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding-bottom: 4px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid #444;
+    font-size: 11px;
+}
+
+#spectate_pov_bar .pov_label {
+    color: #888;
+    margin-right: 2px;
+}
+
+#spectate_pov_bar .pov_btn {
+    background: #1d1d1d;
+    color: #bbb;
+    border: 1px solid #555;
+    border-radius: 2px;
+    padding: 1px 6px;
+    cursor: pointer;
+    font-size: 11px;
+    font-family: inherit;
+}
+
+#spectate_pov_bar .pov_btn:hover {
+    background: #2f2f2f;
+    color: #fff;
+}
+
+#spectate_pov_bar .pov_btn.active {
+    background: #174a5c;
+    color: #7df9ff;
+    border-color: #3cc8e8;
+    font-weight: bold;
+}
+
+#spectate_pov_bar .pov_btn.idle {
+    color: #777;
+}
+
+#spectate_pov_bar .pov_hint {
+    color: #666;
+    margin-left: auto;
+    font-size: 10px;
+}
+
 #chat_hidden a {
     color: inherit;
     font-weight: inherit;
