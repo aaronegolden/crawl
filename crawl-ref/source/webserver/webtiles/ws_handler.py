@@ -292,6 +292,7 @@ class CrawlWebSocket(tornado.websocket.WebSocketHandler):
         self.timeout = None
         self.lobby_timeout = None
         self.watched_game = None
+        self.spectate_target = None
         self.process = None
         self.game_id = None
         self.received_pong = None
@@ -330,6 +331,7 @@ class CrawlWebSocket(tornado.websocket.WebSocketHandler):
             "join": self.join_game,
             "pong": self.pong,
             "watch": self.watch,
+            "spectate_switch": self.spectate_switch,
             "chat_msg": self.post_chat_message,
             "register": self.register,
             "start_change_email": self.start_change_email,
@@ -897,6 +899,7 @@ class CrawlWebSocket(tornado.websocket.WebSocketHandler):
                                     self.watched_game.username)
             self.watched_game.remove_watcher(self)
             self.watched_game = None
+            self.spectate_target = None
 
     def shutdown(self):
         if not self.client_closed:
@@ -1105,6 +1108,10 @@ class CrawlWebSocket(tornado.websocket.WebSocketHandler):
             if self.watched_game:
                 self.stop_watching()
             self.go_lobby()
+
+    def spectate_switch(self, username=None):
+        if self.watched_game:
+            self.watched_game.switch_watcher_target(self, username)
 
     def join_game(self, username):
         if config.get('dgl_mode') and self.username is None:
